@@ -31,7 +31,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -112,8 +112,8 @@ sync_interval = 900      ; seconds between full checks for newly played games
                          ; (a full check also runs every time you return to the menu)
 refresh_changed = yes    ; recopy a cached game when it changes on the share
 evict = yes              ; remove games that drop out of the ranking (never while offline)
-keep_days = 90           ; keep a cached game this long after it was last played or listed in a
-                         ; recents list, even when it no longer ranks (0 = forever). Space limits still apply.
+keep_days = 0            ; 0 = keep cached games until space runs out (max_size_gb / min_free_gb), then the
+                         ; lowest-ranked go first. N = also drop a game N days after it was last played.
 stats_url = http://127.0.0.1:8182/api/playlog/games   ; mrext Remote's PlayLog API
 server =                 ; share server; empty = SERVER from cifs_mount.ini
 dry_run = no             ; log what would happen without copying, mounting or deleting
@@ -727,8 +727,8 @@ def eligible(c, cfg, now):
     if any(fnmatch.fnmatch(low, p.lower()) for p in cfg.list("exclude_paths")):
         return False
     if c.cached:
-        # Already on the SD card: kept until keep_days pass without it being
-        # played or listed, or space is needed. No re-copy churn when it
+        # Already on the SD card: kept until space is needed (or keep_days
+        # pass without it being played, when set). No re-copy churn when it
         # slips out of a recents list or PlayLog's thresholds.
         keep = cfg.int("keep_days")
         if keep and c.last and now - c.last > keep * 86400:

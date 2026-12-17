@@ -20,7 +20,7 @@ Each game is cached as a whole:
 - every disc in a `.m3u`
 - the whole `.zip` for paths inside a zip
 
-Once a game is cached it stays while there's room, until `keep_days` (90) pass without it being played or listed in a recents list. It isn't removed just because it slipped out of a recents list or PlayLog's thresholds. When space runs out, the lowest-ranked games go first.
+Once a game is cached it stays until space runs out (`max_size_gb`, `min_free_gb`). Then the lowest-ranked games go first to make room. It isn't removed just because it slipped out of a recents list or PlayLog's thresholds. To also drop games not played for a while, set `keep_days`.
 
 Each system that has a cached game also gets the small files at the top of its folder that cores need offline, such as `boot.rom` and `cd_bios.rom` (see `support_files`).
 
@@ -114,7 +114,7 @@ The folder needs an empty mount point, so online it creates `<system>/Cached` on
 
 ## Status
 
-Tested on one MiSTer (DE10-Nano, Wi-Fi, a Synology SMB share) with PlayLog running: caching at home, launching cached games, switching offline and back by hand, the @Cached menu, and the optical drive guard. Not yet tested: a cold boot with the share unreachable (the travel case), and the `cached_folder` option.
+Tested on one MiSTer (DE10-Nano, Wi-Fi, a Synology SMB share) with PlayLog running: caching at home, launching cached games, switching offline and back, the @Cached menu, and the optical drive guard. Also tested: a cold boot with the share unreachable. Not yet tested: the `cached_folder` option.
 
 ## Tests
 

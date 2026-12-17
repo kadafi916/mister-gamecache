@@ -326,7 +326,9 @@ class Sticky(unittest.TestCase):
         stale = gc.Candidate("PSX/b.chd", "b", now - 200 * 86400, source="cached", cached=True)
         short = gc.Candidate("PSX/c.chd", "c", now, plays=1, seconds=30, cached=True)  # PlayLog, 30 s
         self.assertTrue(gc.eligible(fresh, cfg, now))
-        self.assertFalse(gc.eligible(stale, cfg, now))  # past keep_days (90)
+        self.assertTrue(gc.eligible(stale, cfg, now))  # keep_days = 0: kept until space runs out
+        dated = gc.Config(path="/nonexistent.ini", overrides={"keep_days": "90"})
+        self.assertFalse(gc.eligible(stale, dated, now))  # 200 days > 90
         self.assertTrue(gc.eligible(short, cfg, now))  # cached: thresholds don't apply
         short.cached = False
         self.assertFalse(gc.eligible(short, cfg, now))
