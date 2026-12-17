@@ -13,7 +13,7 @@ Python 3.9 standard library only, as shipped with MiSTer Linux.
 2. **MiSTer's recent-file lists** (`config/*_recent_*.cfg`), for games played before PlayLog was running.
 3. **Pins** (`/media/fat/gamecache/pins.txt`): games that are always kept.
 
-Games are ranked (`rank = recent | plays | time | score`) and kept until `max_size_gb` or `min_free_gb` is reached. Games that drop out of the ranking are removed, but never while offline.
+Games are ranked (`rank = recent | plays | time | score`) and cached until `max_size_gb` or `min_free_gb` is reached. Nothing is ever removed while offline.
 
 Each game is cached as a whole:
 - every track of a `.cue`, `.gdi` or `.ccd`
@@ -31,6 +31,7 @@ By default, copies run only while the MiSTer menu is showing (`copy_during_play 
 - The service runs at the lowest CPU priority (nice 19) and idle I/O priority, pinned to CPU 0. MiSTer Main pins itself to CPU 1.
 - Copies reuse one 4 MB buffer and drop copied data from the page cache, so a long copy doesn't push MiSTer's own files out of its small RAM.
 - While a core runs (with `copy_during_play = no`), it only reads `/tmp/CORENAME` every 2 seconds.
+- The share check every `check_interval` (60 s) is one TCP connect. The full check for newly played games (PlayLog, recents, share listings) runs every `sync_interval` (15 min) and on each return to the menu.
 
 ## Physical discs
 
@@ -38,7 +39,6 @@ gamecache never touches physical disc play:
 - **Drive in use:** while any MiSTer program (Main, or the physical CD and DVD builds of it) has an optical drive (`/dev/sr*`, `/dev/sg*`) open, it does nothing at all: no copies, checks, mounts or mode switches.
 - **Disc cores:** the cores in `quiet_cores` (PSX, Saturn, MegaCD, TGFX16, NEOGEO, CDi, 3DO, PCFX, DVD by default, matched as name prefixes) are never disturbed, even with `copy_during_play = yes`.
 - **Nothing cached from a disc:** only games on the share are cached or get launchers. Physical disc launches aren't share paths, so PlayLog and recents entries for them are ignored.
-- The share check every `check_interval` (60 s) is one TCP connect. The full check for newly played games (PlayLog, recents, share listings) runs every `sync_interval` (15 min) and on each return to the menu.
 
 ## Install
 
@@ -99,11 +99,11 @@ While in the menu:
 - Files no core loads directly (BIOS dumps, readme files) get no launcher.
 - Only `.mgl` files and empty folders inside `menu_folder` are ever deleted. Set `menu_folder =` (empty) to remove the menu folder.
 
-## Cached folder (optional)
+## Cached folder (optional, untested)
 
 `cached_folder = Cached` adds a `Cached` folder inside each system folder that lists only that system's cached games, as links (kept in `/tmp`, since exFAT can't hold symlinks). Games opened through it count as the same game for PlayLog, recents and pins.
 
-The folder needs an empty mount point, so online it creates `<system>/Cached` on the share itself, and removes it when the system has no cached games left. **This needs write access to the share.** A share mounted read-only or as a read-only guest can't use it (the log says "Permission denied" once per folder).
+The folder needs an empty mount point, so online it creates `<system>/Cached` on the share itself, and removes it when the system has no cached games left. **This needs write access to the share.** A share mounted read-only or as a read-only guest can't use it (the log says "Permission denied" once per folder). It has only been tried against a read-only share, so it has never run end to end; the @Cached menu is the tested way to browse cached games.
 
 ## Limits
 
@@ -111,6 +111,10 @@ The folder needs an empty mount point, so online it creates `<system>/Cached` on
 - **Arcade isn't handled.** MRA files and their ROM zips aren't followed.
 - **Saves are unaffected.** They always go to `/media/fat/saves`, so they work the same online and offline.
 - **Cached copies can lag behind the share.** If a game changes on the share, the copy is refreshed at the next check (`refresh_changed`). Until then, the cached copy is what loads.
+
+## Status
+
+Tested on one MiSTer (DE10-Nano, Wi-Fi, a Synology SMB share) with PlayLog running: caching at home, launching cached games, switching offline and back by hand, the @Cached menu, and the optical drive guard. Not yet tested: a cold boot with the share unreachable (the travel case), and the `cached_folder` option.
 
 ## Tests
 
