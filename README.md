@@ -2,7 +2,7 @@
 
 **Your whole library on the NAS. The games you actually play on the SD card. Automatically.**
 
-Keeping your MiSTer library on a network share is great: every game in one place, no juggling SD cards. Until a 600 MB CD image stutters over Wi-Fi. Or you take the MiSTer to a friend's place, or the router hiccups, and the share is gone along with every game on it.
+Keeping your MiSTer library on a network share is great: every game in one place, no juggling SD cards. Until a 600 MB CD image stutters over Wi-Fi. Or you take the MiSTer to a friend's place, or hackers exploit the latest Synology zero-day and take out your NAS, and the share is gone along with every game on it.
 
 gamecache fixes both. It watches what you play and quietly copies those games to the SD card while you're in the menu. Then MiSTer loads them from the card instead of the network, at home and away, with nothing to set up per game.
 
