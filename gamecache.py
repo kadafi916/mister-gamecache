@@ -33,7 +33,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -1967,7 +1967,8 @@ def cmd_install(args):
         with open(USER_STARTUP, "w") as fh:
             fh.write(text)
         print("added the boot entry to " + USER_STARTUP)
-    return cmd_service(["start"])
+    # A restart picks up new code when install is run again to update.
+    return cmd_service(["restart" if daemon_pid() else "start"])
 
 
 def cmd_uninstall(args):

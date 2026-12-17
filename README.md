@@ -42,13 +42,23 @@ gamecache never touches physical disc play:
 
 ## Install
 
-Copy `gamecache.py` and `systems.json` to `/media/fat/Scripts/.config/gamecache/` and `gamecache.sh` to `/media/fat/Scripts/`. Then run:
+On the MiSTer (over SSH, or F9 at the menu for a terminal), run:
 
 ```
+mkdir -p /media/fat/Scripts/.config/gamecache && \
+cd /media/fat/Scripts/.config/gamecache && \
+curl -fsSLO https://raw.githubusercontent.com/kadafi916/mister-gamecache/main/gamecache.py && \
+curl -fsSLO https://raw.githubusercontent.com/kadafi916/mister-gamecache/main/systems.json && \
+curl -fsSL -o /media/fat/Scripts/gamecache.sh https://raw.githubusercontent.com/kadafi916/mister-gamecache/main/gamecache.sh && \
+chmod +x /media/fat/Scripts/gamecache.sh && \
 /media/fat/Scripts/gamecache.sh install
 ```
 
-This writes `/media/fat/Scripts/gamecache.ini` with every setting documented (an existing file is kept). It also adds a boot entry to `linux/user-startup.sh` and starts the service.
+Run the same command again to update: your `gamecache.ini` is kept and the service restarts on the new version.
+
+By hand: copy `gamecache.py` and `systems.json` to `/media/fat/Scripts/.config/gamecache/` and `gamecache.sh` to `/media/fat/Scripts/`, then run `/media/fat/Scripts/gamecache.sh install`.
+
+`install` writes `/media/fat/Scripts/gamecache.ini` with every setting documented (an existing file is kept). It also adds a boot entry to `linux/user-startup.sh` and starts the service.
 
 Requirements:
 - **MiSTer Main and MiSTer Linux** ([Main_MiSTer](https://github.com/MiSTer-devel/Main_MiSTer), [Linux_Image_creator_MiSTer](https://github.com/MiSTer-devel/Linux_Image_creator_MiSTer)): the stock image provides Python 3.9 and the bind mounts. The @Cached menu uses Main's MGL launchers.
