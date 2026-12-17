@@ -33,7 +33,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -85,6 +85,8 @@ min_size_mb = 0       ; only games at least this big, e.g. 64 for CD images only
 include_systems =     ; share folders to cache, e.g. PSX,Saturn,MegaCD (empty = all)
 exclude_systems =     ; share folders never cached
 exclude_paths =       ; globs on the path under the share, e.g. */Translations/*
+pin_folders = _@Favorites   ; main menu folders whose launchers (MGL) are pinned: every share
+                            ; game they start is cached and kept, like pins.txt (empty = off)
 
 ; MiSTer's recent-files lists, for games played before PlayLog was running.
 ; These skip min_plays and min_minutes.
@@ -395,16 +397,49 @@ def mgl_text(system, slot, path):
     return out + "</mistergamedescription>"
 
 
+def mgl_paths(path):
+    """Absolute paths of the files an MGL loads. Paths are absolute, or climb
+    to / with ../ (as Zaparoo and gamecache write them); paths relative to a
+    core's own games folder are skipped."""
+    try:
+        with open(path, errors="replace") as fh:
+            text = fh.read(65536)
+    except OSError:
+        return []
+    out = []
+    for m in re.finditer(r'<file\b[^>]*?\bpath="([^"]+)"', text):
+        p = m.group(1).replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        p = re.sub(r"^(?:\.\./)*\.\.(?=/)", "", p)
+        if p.startswith("/"):
+            out.append(os.path.normpath(p))
+    return out
+
+
 def mgl_target(path):
     """The game an MGL from the menu folder launches (absolute), or None."""
-    try:
-        with open(path) as fh:
-            m = re.search(r'<file [^>]*path="(?:\.\./)*\.\.(/[^"]+)"', fh.read())
-    except OSError:
-        return None
-    if not m:
-        return None
-    return m.group(1).replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    paths = mgl_paths(path)
+    return paths[0] if paths else None
+
+
+def folder_units(folders, share_dir, max_depth=3):
+    """Share games launched by the MGL files in main-menu folders such as
+    _@Favorites (relative to /media/fat, or absolute). Linked MGL files are
+    read; linked folders are not entered, so link loops can't trap it."""
+    units = []
+    for folder in folders:
+        top = folder if folder.startswith("/") else os.path.join(MISTER_ROOT, folder)
+        top = top.rstrip("/")
+        for dirpath, dirnames, filenames in os.walk(top):
+            if dirpath[len(top):].count("/") >= max_depth:
+                dirnames[:] = []
+            for name in sorted(filenames):
+                if not name.lower().endswith(".mgl"):
+                    continue
+                for p in mgl_paths(os.path.join(dirpath, name)):
+                    rel = share_rel(p, share_dir)
+                    if rel and unit_root(rel) not in units:
+                        units.append(unit_root(rel))
+    return units
 
 
 def launch_paths(unit, files_dir, limit=8):
@@ -1214,9 +1249,12 @@ class Cache:
             for unit, c in fold_view_paths(recents, folder_name(cfg)).items():
                 if unit not in cands:
                     cands[unit] = c
-        for unit in read_pins(cfg.cache_dir + "/pins.txt", cfg.share_dir):
+        pins = [(u, "pin") for u in read_pins(cfg.cache_dir + "/pins.txt", cfg.share_dir)]
+        folders = [f for f in cfg.list("pin_folders") if f.strip("/") != menu_name(cfg)]  # not our own
+        pins += [(u, "favorite") for u in folder_units(folders, cfg.share_dir)]
+        for unit, source in pins:
             unit = view_to_unit(unit, folder_name(cfg))
-            c = cands.get(unit) or Candidate(unit, os.path.basename(unit), source="pin")
+            c = cands.get(unit) or Candidate(unit, os.path.basename(unit), source=source)
             c.pinned = True
             cands[unit] = c
         # Real names, so case differences don't make duplicates.

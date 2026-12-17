@@ -28,6 +28,7 @@ Python 3.9 standard library only, as shipped with MiSTer Linux. Nothing to compi
 1. **PlayLog** ([mrext](https://github.com/wizzomafizzo/mrext/blob/main/docs/playlog.md)), through the [Remote API](https://github.com/wizzomafizzo/mrext/blob/main/docs/remote-api.md) (`/api/playlog/games`): plays, play time and last played for every game.
 2. **MiSTer's recent-file lists** (`config/*_recent_*.cfg`), for games played before PlayLog was running.
 3. **Pins** (`/media/fat/gamecache/pins.txt`): games that are always kept.
+4. **Favorites** (`pin_folders = _@Favorites`): every share game launched by an MGL in your `_@Favorites` main menu folder, including its subfolders, is pinned. Add a game to Favorites and it's on the SD card after the next check; remove it and it becomes an ordinary cached game again. List more folders separated by commas, or leave it empty to turn this off. MGLs that only give a path relative to a core's games folder, and MRA files, aren't followed.
 
 Games are ranked (`rank = recent | plays | time | score`) and cached until `max_size_gb` or `min_free_gb` is reached. Nothing is ever removed while offline.
 
@@ -154,7 +155,7 @@ The folder needs an empty mount point, so online it creates `<system>/Cached` on
 
 ## Status
 
-Tested on one MiSTer (DE10-Nano, Wi-Fi, a Synology SMB share) with PlayLog running: caching at home, launching cached games, switching offline and back, the @Cached menu, the optical drive guard, protection of changed files, and a manual `cifs_umount.sh` / `cifs_mount.sh`. Also tested: a cold boot with the share unreachable. Not yet tested: the `cached_folder` option.
+Tested on one MiSTer (DE10-Nano, Wi-Fi, a Synology SMB share) with PlayLog running: caching at home, launching cached games, switching offline and back, the @Cached menu, picking up `_@Favorites` (checked with `plan`), the optical drive guard, protection of changed files, and a manual `cifs_umount.sh` / `cifs_mount.sh`. Also tested: a cold boot with the share unreachable. Not yet tested: the `cached_folder` option.
 
 ## Tests
 

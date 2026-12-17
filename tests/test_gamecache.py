@@ -280,6 +280,45 @@ class Menu(unittest.TestCase):
             out = gc.playlog_candidates([{"path": p, "plays": 2, "time": 60}], SHARE, d)
             self.assertEqual(list(out), ["PSX/g.chd"])
 
+    def test_mgl_paths(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.mgl")
+            with open(p, "w") as fh:
+                fh.write('<mistergamedescription><rbf>_Console/Paprium</rbf>\n'
+                         '<file delay="1" type="f" index="0" path="/media/fat/games/P/fw.bin"/>\n'
+                         '<file delay="1" type="f" index="1" path="../../../../..' + SHARE + '/a/b &amp; c.md"/>\n'
+                         '<file delay="1" type="f" index="2" path="../../../../../media/fat/x.bin"/>\n'
+                         '<file delay="1" type="f" index="3" path="Relative/skipped.md"/>\n'
+                         '</mistergamedescription>')
+            self.assertEqual(gc.mgl_paths(p), ["/media/fat/games/P/fw.bin", SHARE + "/a/b & c.md",
+                                               "/media/fat/x.bin"])
+            self.assertEqual(gc.mgl_paths(os.path.join(d, "missing.mgl")), [])
+
+    def test_folder_units(self):
+        def mgl(path, target):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write('<mistergamedescription>\n\t<file delay="1" type="f" index="0" path="%s"/>\n'
+                         '</mistergamedescription>' % target)
+
+        with tempfile.TemporaryDirectory() as d:
+            fav = os.path.join(d, "_@Favorites")
+            mgl(fav + "/a.mgl", SHARE + "/SNES/RA/Yoshi.zip/Yoshi.sfc")
+            mgl(fav + "/b.MGL", "../../../../.." + SHARE + "/Saturn/JAP/DoDonPachi.chd")
+            mgl(fav + "/a copy.mgl", SHARE + "/SNES/RA/Yoshi.zip/Yoshi.sfc")       # duplicate
+            mgl(fav + "/backup.mgl~", SHARE + "/NES/old.nes")                       # not an MGL
+            mgl(fav + "/sd.mgl", "/media/fat/games/Paprium/Paprium.md")             # not on the share
+            mgl(fav + "/Sub/c.mgl", SHARE + "/N64/GoldenEye.zip/GoldenEye.z64")     # subfolders read
+            other = os.path.join(d, "elsewhere")
+            mgl(other + "/linked.mgl", SHARE + "/GBA/Apotris.gba")
+            os.symlink(other + "/linked.mgl", fav + "/linked.mgl")                  # linked file: read
+            mgl(other + "/inner/hidden.mgl", SHARE + "/PSX/hidden.chd")
+            os.symlink(other + "/inner", fav + "/inner")                            # linked folder: skipped
+            os.symlink(fav, fav + "/Sub/loop")                                      # loop: skipped
+            self.assertEqual(sorted(gc.folder_units([fav, os.path.join(d, "_missing")], SHARE)),
+                             ["GBA/Apotris.gba", "N64/GoldenEye.zip", "SNES/RA/Yoshi.zip",
+                              "Saturn/JAP/DoDonPachi.chd"])
+
     def test_menu_name(self):
         class C:
             def __init__(self, v):
