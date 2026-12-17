@@ -134,7 +134,7 @@ python3 -m unittest discover -s tests
 
 ## License
 
-[MIT](LICENSE): use, change and share it however you like, as long as the copyright notice crediting kadafi916 and Claude (Anthropic) stays with it.
+[MIT](LICENSE): use, change and share it however you like, as long as the copyright notice crediting kadafi916 and Claude (Anthropic) stays with it. See also [NOTICE](NOTICE).
 
 The one exception is `systems.json`. It's generated from [Zaparoo Core](https://github.com/ZaparooProject/zaparoo-core)'s catalog and stays under that project's license, GPL-3.0-or-later.
 

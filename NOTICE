@@ -1,0 +1,7 @@
+mister-gamecache
+Copyright (c) 2026 kadafi916 and Claude (Anthropic)
+Licensed under the MIT License (see LICENSE), except as noted below.
+
+systems.json is generated from Zaparoo Core's mister/catalog/catalog.json
+(https://github.com/ZaparooProject/zaparoo-core) by tools/make_systems.py, and
+stays under that project's license, GPL-3.0-or-later.

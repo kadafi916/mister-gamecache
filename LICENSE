@@ -19,10 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Exception: systems.json is generated from Zaparoo Core's
-mister/catalog/catalog.json (https://github.com/ZaparooProject/zaparoo-core)
-and stays under that project's license, GPL-3.0-or-later. The MIT license
-above covers everything else in this repository.
