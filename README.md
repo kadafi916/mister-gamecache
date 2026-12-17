@@ -45,14 +45,17 @@ gamecache never touches physical disc play:
 On the MiSTer (over SSH, or F9 at the menu for a terminal), run:
 
 ```
+U=https://raw.githubusercontent.com/kadafi916/mister-gamecache/main
+C=/media/fat/Scripts/.config/downloader/cacert.pem; [ -s "$C" ] || C=/etc/ssl/certs/cacert.pem
 mkdir -p /media/fat/Scripts/.config/gamecache && \
-cd /media/fat/Scripts/.config/gamecache && \
-curl -fsSLO https://raw.githubusercontent.com/kadafi916/mister-gamecache/main/gamecache.py && \
-curl -fsSLO https://raw.githubusercontent.com/kadafi916/mister-gamecache/main/systems.json && \
-curl -fsSL -o /media/fat/Scripts/gamecache.sh https://raw.githubusercontent.com/kadafi916/mister-gamecache/main/gamecache.sh && \
+curl -fsSL --cacert "$C" -o /media/fat/Scripts/.config/gamecache/gamecache.py "$U/gamecache.py" && \
+curl -fsSL --cacert "$C" -o /media/fat/Scripts/.config/gamecache/systems.json "$U/systems.json" && \
+curl -fsSL --cacert "$C" -o /media/fat/Scripts/gamecache.sh "$U/gamecache.sh" && \
 chmod +x /media/fat/Scripts/gamecache.sh && \
 /media/fat/Scripts/gamecache.sh install
 ```
+
+The certificates bundled with MiSTer Linux are too old for GitHub, so this uses the newer set that Downloader / update_all keeps (as MiSTer's own update scripts do). If curl reports a certificate error, run update_all once and try again.
 
 Run the same command again to update: your `gamecache.ini` is kept and the service restarts on the new version.
 
