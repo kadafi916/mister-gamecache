@@ -28,7 +28,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.3.0"
+VERSION = "0.3.2"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -99,12 +99,18 @@ offline_wait = 240       ; seconds to wait at boot for cifs_mount.sh before goin
 auto_reconnect = yes     ; switch back to the share when it is reachable again (in the menu)
 auto_offline = yes       ; switch to the cache if the share drops while powered on (in the menu)
 copy_during_play = no    ; no = copy only while in the MiSTer menu, so games don't compete for the network
+quiet_cores = PSX,Saturn,MegaCD,TGFX16,NEOGEO,CDi,3DO,PCFX,DVD
+                         ; cores (name prefixes) that are never disturbed, even with copy_during_play = yes.
+                         ; And whenever an optical drive is open (physical CD / DVD Main builds),
+                         ; gamecache does nothing at all.
 bwlimit_kb = 0           ; copy speed limit in KB/s (0 = none)
 check_interval = 60      ; seconds between share checks (a quick connect to the server)
 sync_interval = 900      ; seconds between full checks for newly played games
                          ; (a full check also runs every time you return to the menu)
 refresh_changed = yes    ; recopy a cached game when it changes on the share
 evict = yes              ; remove games that drop out of the ranking (never while offline)
+keep_days = 90           ; keep a cached game this long after it was last played or listed in a
+                         ; recents list, even when it no longer ranks (0 = forever). Space limits still apply.
 stats_url = http://127.0.0.1:8182/api/playlog/games   ; mrext Remote's PlayLog API
 server =                 ; share server; empty = SERVER from cifs_mount.ini
 dry_run = no             ; log what would happen without copying, mounting or deleting
@@ -588,6 +594,7 @@ class Candidate:
     seconds: int = 0
     source: str = "playlog"
     pinned: bool = False
+    cached: bool = False
 
 
 def parse_time(s):
@@ -716,7 +723,14 @@ def eligible(c, cfg, now):
     low = c.unit.lower()
     if any(fnmatch.fnmatch(low, p.lower()) for p in cfg.list("exclude_paths")):
         return False
-    if c.source == "playlog":
+    if c.cached:
+        # Already on the SD card: kept until keep_days pass without it being
+        # played or listed, or space is needed. No re-copy churn when it
+        # slips out of a recents list or PlayLog's thresholds.
+        keep = cfg.int("keep_days")
+        if keep and c.last and now - c.last > keep * 86400:
+            return False
+    elif c.source == "playlog":
         if c.plays < cfg.int("min_plays"):
             return False
         if c.seconds < cfg.int("min_minutes") * 60:
@@ -879,12 +893,59 @@ class Paused(Exception):
     pass
 
 
+_DISC_DEV = re.compile(r"^/dev/(sr\d+|sg\d+|scd\d+|cdrom|dvd)")
+
+
+def disc_in_use():
+    """True while a MiSTer program (Main, or the physical CD / DVD builds of
+    it) has an optical drive open."""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/comm" % pid) as fh:
+                if not fh.read().startswith("MiSTer"):
+                    continue
+            fds = os.listdir("/proc/%s/fd" % pid)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                if _DISC_DEV.match(os.readlink("/proc/%s/fd/%s" % (pid, fd))):
+                    return True
+            except OSError:
+                pass
+    return False
+
+
 def in_menu():
+    """In the MiSTer menu with no optical drive in use."""
     try:
         with open(CORENAME_PATH) as fh:
-            return fh.read().strip() in ("MENU", "")
+            core = fh.read().strip()
     except OSError:
-        return True
+        core = ""
+    return core in ("MENU", "") and not disc_in_use()
+
+
+def busy(cfg):
+    """Why gamecache must leave the MiSTer alone right now, or "" if it may
+    work. A drive in use and the quiet_cores always win, whatever
+    copy_during_play says."""
+    try:
+        with open(CORENAME_PATH) as fh:
+            core = fh.read().strip()
+    except OSError:
+        core = ""
+    if disc_in_use():
+        return "optical drive in use"
+    if core in ("MENU", ""):
+        return ""
+    if any(core.lower().startswith(q.lower()) for q in cfg.list("quiet_cores") if q):
+        return "disc core running (%s)" % core
+    if not cfg.bool("copy_during_play"):
+        return "core running (%s)" % core
+    return ""
 
 
 def same_stat(a, b):
@@ -1024,7 +1085,7 @@ class Cache:
     def should_stop(self):
         if self.stop_flag or os.path.exists(REQUEST_PATH):
             return True
-        return not self.cfg.bool("copy_during_play") and not in_menu()
+        return bool(busy(self.cfg))
 
     # -- modes ------------------------------------------------------------
 
@@ -1150,6 +1211,19 @@ class Cache:
                 prev.plays += c.plays if c.source == "playlog" else 0
                 prev.seconds += c.seconds
                 prev.last = max(prev.last, c.last)
+        # Cached games stay candidates even when no source lists them now.
+        moved = False
+        for unit, e in self.state.units.items():
+            c = out.get(unit)
+            if c is None:
+                c = out[unit] = Candidate(unit, e.get("name") or os.path.basename(unit),
+                                          e.get("last") or e.get("cached_at", 0), source="cached")
+            elif c.last > e.get("last", 0):
+                e["last"] = c.last
+                moved = True
+            c.cached = True
+        if moved and not cfg.dry:
+            self.state.save()  # only when a cached game was played again
         return list(out.values()), stats_ok
 
     def sync(self):
@@ -1530,8 +1604,12 @@ class Cache:
     def tick(self, full=True):
         cfg = self.cfg
         self.handle_request()
-        if not in_menu() and not cfg.bool("copy_during_play"):
+        why = busy(cfg)
+        if why:
+            self.status["paused"] = why
+            self.write_status()
             return
+        self.status["paused"] = ""
         mode = self.share_mount()
         if mode == "cifs":
             self.status["mode"] = "online"
@@ -1568,7 +1646,7 @@ class Cache:
             self.cfg = Config(overrides=self.overrides)
             full = full or time.time() - last_full >= self.cfg.int("sync_interval")
             # tick() does nothing while a core runs, so a full check waits for the menu
-            ran = full and (in_menu() or self.cfg.bool("copy_during_play"))
+            ran = full and not busy(self.cfg)
             try:
                 self.tick(full)
             except Exception as e:  # noqa: BLE001 - keep the daemon alive
@@ -1757,8 +1835,8 @@ def cmd_status(args):
         c = st["copying"]
         print("copying: %s (file %s of %s)" % (c.get("unit"), c.get("index"), c.get("count")))
     if st.get("pending"):
-        print("waiting to copy: %d games%s" % (len(st["pending"]), "" if in_menu() or cfg.bool("copy_during_play")
-                                              else " (paused while a core runs)"))
+        why = busy(cfg)
+        print("waiting to copy: %d games%s" % (len(st["pending"]), " (paused: %s)" % why if why else ""))
     if st.get("folders"):
         name = folder_name(cfg)
         print("cached folders: %s" % ", ".join("%s/%s" % (s, name) for s in st["folders"]))

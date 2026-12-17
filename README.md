@@ -20,6 +20,8 @@ Each game is cached as a whole:
 - every disc in a `.m3u`
 - the whole `.zip` for paths inside a zip
 
+Once a game is cached it stays while there's room, until `keep_days` (90) pass without it being played or listed in a recents list. It isn't removed just because it slipped out of a recents list or PlayLog's thresholds. When space runs out, the lowest-ranked games go first.
+
 Each system that has a cached game also gets the small files at the top of its folder that cores need offline, such as `boot.rom` and `cd_bios.rom` (see `support_files`).
 
 By default, copies run only while the MiSTer menu is showing (`copy_during_play = no`), so they don't compete with a game for the network. A copy stops as soon as a core starts and resumes from where it stopped.
@@ -29,6 +31,13 @@ By default, copies run only while the MiSTer menu is showing (`copy_during_play 
 - The service runs at the lowest CPU priority (nice 19) and idle I/O priority, pinned to CPU 0. MiSTer Main pins itself to CPU 1.
 - Copies reuse one 4 MB buffer and drop copied data from the page cache, so a long copy doesn't push MiSTer's own files out of its small RAM.
 - While a core runs (with `copy_during_play = no`), it only reads `/tmp/CORENAME` every 2 seconds.
+
+## Physical discs
+
+gamecache never touches physical disc play:
+- **Drive in use:** while any MiSTer program (Main, or the physical CD and DVD builds of it) has an optical drive (`/dev/sr*`, `/dev/sg*`) open, it does nothing at all: no copies, checks, mounts or mode switches.
+- **Disc cores:** the cores in `quiet_cores` (PSX, Saturn, MegaCD, TGFX16, NEOGEO, CDi, 3DO, PCFX, DVD by default, matched as name prefixes) are never disturbed, even with `copy_during_play = yes`.
+- **Nothing cached from a disc:** only games on the share are cached or get launchers. Physical disc launches aren't share paths, so PlayLog and recents entries for them are ignored.
 - The share check every `check_interval` (60 s) is one TCP connect. The full check for newly played games (PlayLog, recents, share listings) runs every `sync_interval` (15 min) and on each return to the menu.
 
 ## Install

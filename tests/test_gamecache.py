@@ -293,5 +293,44 @@ class Menu(unittest.TestCase):
         self.assertEqual(gc.menu_name(C("")), "")
 
 
+
+class Busy(unittest.TestCase):
+    def check(self, core, disc=False, during_play="no"):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "CORENAME")
+            with open(p, "w") as fh:
+                fh.write(core)
+            old = gc.CORENAME_PATH, gc.disc_in_use
+            gc.CORENAME_PATH, gc.disc_in_use = p, (lambda: disc)
+            try:
+                cfg = gc.Config(path=os.path.join(d, "none.ini"), overrides={"copy_during_play": during_play})
+                return gc.busy(cfg)
+            finally:
+                gc.CORENAME_PATH, gc.disc_in_use = old
+
+    def test_rules(self):
+        self.assertEqual(self.check("MENU"), "")
+        self.assertIn("drive", self.check("MENU", disc=True))
+        self.assertIn("core running", self.check("SNES"))
+        self.assertEqual(self.check("SNES", during_play="yes"), "")
+        self.assertIn("disc core", self.check("PSX", during_play="yes"))
+        self.assertIn("disc core", self.check("DVD_Player", during_play="yes"))
+        self.assertIn("drive", self.check("SNES", disc=True, during_play="yes"))
+
+
+class Sticky(unittest.TestCase):
+    def test_cached_games_kept(self):
+        now = time.time()
+        cfg = gc.Config(path="/nonexistent.ini")
+        fresh = gc.Candidate("PSX/a.chd", "a", now - 5 * 86400, source="cached", cached=True)
+        stale = gc.Candidate("PSX/b.chd", "b", now - 200 * 86400, source="cached", cached=True)
+        short = gc.Candidate("PSX/c.chd", "c", now, plays=1, seconds=30, cached=True)  # PlayLog, 30 s
+        self.assertTrue(gc.eligible(fresh, cfg, now))
+        self.assertFalse(gc.eligible(stale, cfg, now))  # past keep_days (90)
+        self.assertTrue(gc.eligible(short, cfg, now))  # cached: thresholds don't apply
+        short.cached = False
+        self.assertFalse(gc.eligible(short, cfg, now))
+
+
 if __name__ == "__main__":
     unittest.main()
