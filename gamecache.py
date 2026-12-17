@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 kadafi916 and Claude (Anthropic). See LICENSE.
 """gamecache: keep SD card copies of the games you play from a network share.
 
 Runs on the MiSTer (Python 3.9, no third-party modules). Online, cached games

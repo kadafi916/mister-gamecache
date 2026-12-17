@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 kadafi916 and Claude (Anthropic). See LICENSE.
 """Build systems.json (folder -> core and MGL slot) from Zaparoo Core's
 mister/catalog/catalog.json (GPL-3.0), the table mrext uses to launch games.
 
