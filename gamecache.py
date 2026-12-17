@@ -33,7 +33,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.3.4"
+VERSION = "0.4.0"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -49,6 +49,7 @@ WAKE_PATH = RUN_DIR + "/wake"
 REQUEST_PATH = RUN_DIR + "/request"
 STATUS_PATH = RUN_DIR + "/status.json"
 FORCED_OFFLINE_PATH = RUN_DIR + "/forced-offline"  # tmpfs: a reboot goes back to automatic
+HELD_PATH = RUN_DIR + "/held"  # the share was unmounted by hand: leave it alone until remounted
 CORENAME_PATH = "/tmp/CORENAME"
 CIFS_INI = SCRIPTS_DIR + "/cifs_mount.ini"
 CIFS_SCRIPT = SCRIPTS_DIR + "/cifs_mount.sh"
@@ -957,6 +958,21 @@ def same_stat(a, b):
     return a[0] == b[0] and abs(a[1] - b[1]) <= 2
 
 
+def local_changes(entry, files_dir):
+    """Files of a cached game whose SD copy no longer matches what was copied
+    from the share, because something (a computer core saving to its disk
+    image) wrote to it. Those changes exist only on the SD card."""
+    out = []
+    for rel, rec in sorted(entry.get("stats", {}).items()):
+        try:
+            st = os.stat(os.path.join(files_dir, rel))
+        except OSError:
+            continue
+        if not same_stat(rec, [st.st_size, int(st.st_mtime)]):
+            out.append(rel)
+    return out
+
+
 def drop_cache(*files):
     """Copied data won't be read again soon: don't let it push MiSTer's own
     files out of its small RAM."""
@@ -1049,6 +1065,9 @@ class Cache:
         self.unreachable = 0
         # Set by an "offline" request, cleared by "online"; survives service restarts.
         self.forced_offline = os.path.exists(FORCED_OFFLINE_PATH)
+        self.held = os.path.exists(HELD_PATH)
+        self.last_mode = None
+        self.warned = set()
 
     # -- environment ------------------------------------------------------
 
@@ -1159,10 +1178,13 @@ class Cache:
             self.status["mode"] = "online"
         elif sm == "offline":
             self.status["mode"] = "offline"
+        elif self.held:
+            self.status["mode"] = "share unmounted by hand"
         elif self.state.units or self.state.support:
             self.go_offline()
         else:
             self.status["mode"] = "no share"
+        self.last_mode = self.share_mount()
         log("mode: %s" % self.status["mode"])
 
     # -- sync ---------------------------------------------------------------
@@ -1227,6 +1249,9 @@ class Cache:
                 e["last"] = c.last
                 moved = True
             c.cached = True
+            if local_changes(e, cfg.files_dir):
+                c.pinned = True  # changed on the SD card: never dropped to make room
+                c.source = "modified on SD"
         if moved and not cfg.dry:
             self.state.save()  # only when a cached game was played again
         return list(out.values()), stats_ok
@@ -1425,11 +1450,19 @@ class Cache:
             remove_empty_dirs(os.path.dirname(path), self.cfg.files_dir)
             remove_empty_dirs(os.path.dirname(part), self.cfg.partial_dir)
 
-    def evict(self, unit):
+    def evict(self, unit, force=False):
         entry = self.state.units.get(unit)
         if not entry:
             return
-        log("removing %s" % unit)
+        changed = local_changes(entry, self.cfg.files_dir)
+        if changed and not force:
+            if unit not in self.warned:
+                self.warned.add(unit)
+                log("keeping %s: changed on the SD card since it was copied (%s). Copy it back to the share "
+                    "to keep the changes, or 'gamecache.sh evict --force' to discard them."
+                    % (unit, ", ".join(os.path.basename(f) for f in changed)))
+            return
+        log("removing %s%s" % (unit, " (discarding changes made on the SD card)" if changed else ""))
         files = entry.get("files", [])
         if self.share_mount() == "cifs":
             self.unbind_files(files)
@@ -1587,14 +1620,29 @@ class Cache:
             return
         log("request: %s" % req)
         if req == "offline":
+            self.set_held(False)
             self.set_forced_offline(True)
             self.go_offline()
         elif req == "online":
+            self.set_held(False)
             self.set_forced_offline(False)
             self.go_online()
+        elif req.startswith("evict! "):
+            self.evict(view_to_unit(req[7:], folder_name(self.cfg)), force=True)
+            self.write_status()
         elif req.startswith("evict "):
             self.evict(view_to_unit(req[6:], folder_name(self.cfg)))
             self.write_status()
+
+    def set_held(self, on):
+        self.held = on
+        try:
+            if on:
+                open(HELD_PATH, "w").close()
+            elif os.path.exists(HELD_PATH):
+                os.remove(HELD_PATH)
+        except OSError:
+            pass
 
     def set_forced_offline(self, on):
         self.forced_offline = on
@@ -1616,6 +1664,17 @@ class Cache:
             return
         self.status["paused"] = ""
         mode = self.share_mount()
+        if mode is None and self.last_mode == "cifs" and not self.held:
+            # The share went away under us without gamecache doing it:
+            # cifs_umount.sh or a plain umount. Respect that.
+            log("the share was unmounted by hand: leaving it alone until it is mounted again "
+                "(cifs_mount.sh) or 'gamecache.sh online'")
+            self.set_held(True)
+            if top_mount(SRC_VIEW):
+                umount(SRC_VIEW, None, lazy=True)  # drop our hold on the CIFS connection too
+        elif mode == "cifs" and self.held:
+            log("the share is mounted again")
+            self.set_held(False)
         if mode == "cifs":
             self.status["mode"] = "online"
             if cfg.bool("auto_offline") and not self.reachable():
@@ -1635,10 +1694,13 @@ class Cache:
                 self.go_online()
             self.update_views()
             self.update_menu()
+        elif self.held:
+            self.status["mode"] = "share unmounted by hand"
         else:
             self.status["mode"] = "no share"
             if cfg.bool("offline_mode") and (self.state.units or self.state.support) and not cifs_mount_running():
                 self.go_offline()
+        self.last_mode = self.share_mount()
         self.write_status()
 
     def loop(self, once=False):
@@ -1842,6 +1904,12 @@ def cmd_status(args):
     if st.get("pending"):
         why = busy(cfg)
         print("waiting to copy: %d games%s" % (len(st["pending"]), " (paused: %s)" % why if why else ""))
+    modified = [u for u, e in state.units.items() if local_changes(e, cfg.files_dir)]
+    if modified:
+        print("changed on the SD card: %d game%s (kept, never removed; copy back to the share to keep the "
+              "changes):" % (len(modified), "" if len(modified) == 1 else "s"))
+        for u in modified:
+            print("  " + u)
     if st.get("folders"):
         name = folder_name(cfg)
         print("cached folders: %s" % ", ".join("%s/%s" % (s, name) for s in st["folders"]))
@@ -2023,7 +2091,9 @@ USAGE = """gamecache %s: SD card copies of the games you play from the network s
   gamecache.sh sync            check now
   gamecache.sh pin [PATH|last] always keep a game (last = the last game played)
   gamecache.sh unpin PATH
-  gamecache.sh evict PATH      remove one game now (it may come back if it still ranks)
+  gamecache.sh evict [--force] PATH
+                               remove one game now (it may come back if it still ranks);
+                               --force also discards changes made to it on the SD card
   gamecache.sh offline|online  switch between the cache and the share now
   gamecache.sh service start|stop|restart|status
   gamecache.sh install|uninstall
@@ -2060,12 +2130,13 @@ def main(argv):
         return cmd_pin(args, False)
     if cmd == "evict":
         cfg = Config()
-        p = " ".join(args)
+        force = "--force" in args
+        p = " ".join(a for a in args if a != "--force")
         rel = share_rel(p, cfg.share_dir) if p.startswith("/") else p
         if not rel:
             print("not on the share: %s" % p)
             return 1
-        poke("evict " + unit_root(rel))
+        poke(("evict! " if force else "evict ") + unit_root(rel))
         return 0
     if cmd in ("offline", "online"):
         poke(cmd)

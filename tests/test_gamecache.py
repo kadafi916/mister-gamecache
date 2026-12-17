@@ -334,5 +334,24 @@ class Sticky(unittest.TestCase):
         self.assertFalse(gc.eligible(short, cfg, now))
 
 
+class Modified(unittest.TestCase):
+    def test_local_changes(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "Amstrad", "game.dsk")
+            os.makedirs(os.path.dirname(p))
+            with open(p, "wb") as fh:
+                fh.write(b"x" * 100)
+            os.utime(p, (1700000000, 1700000000))
+            entry = {"stats": {"Amstrad/game.dsk": [100, 1700000000]}}
+            self.assertEqual(gc.local_changes(entry, d), [])
+            os.utime(p, (1700000001, 1700000001))  # within exFAT's 2 s
+            self.assertEqual(gc.local_changes(entry, d), [])
+            with open(p, "r+b") as fh:  # a core saving to its disk image
+                fh.write(b"y")
+            self.assertEqual(gc.local_changes(entry, d), ["Amstrad/game.dsk"])
+            os.remove(p)  # missing copies are not "changed"
+            self.assertEqual(gc.local_changes(entry, d), [])
+
+
 if __name__ == "__main__":
     unittest.main()

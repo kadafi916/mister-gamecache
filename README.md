@@ -1,11 +1,27 @@
 # mister-gamecache
 
-Keeps SD card copies of the games you play from a network share (`cifs_mount.sh`) on a MiSTer.
+**Your whole library on the NAS. The games you actually play on the SD card. Automatically.**
+
+Keeping your MiSTer library on a network share is great: every game in one place, no juggling SD cards. Until a 600 MB CD image stutters over Wi-Fi. Or you take the MiSTer to a friend's place, or the router hiccups, and the share is gone along with every game on it.
+
+gamecache fixes both. It watches what you play and quietly copies those games to the SD card while you're in the menu. Then MiSTer loads them from the card instead of the network, at home and away, with nothing to set up per game.
+
+## Why use it
+
+- **CD games load like they're local, because they are.** PSX, Saturn, MegaCD, PC Engine CD and the rest read from the SD card instead of streaming over SMB. No more stutter on big CHD or cue/bin images.
+- **Take it anywhere.** No network, Wi-Fi down, NAS switched off: the games you've been playing are still there, in the same folders, with your recents and favorites working.
+- **Zero babysitting.** It learns from [mrext PlayLog](https://github.com/wizzomafizzo/mrext/blob/main/docs/playlog.md) and MiSTer's recent-file lists. It fills the card up to a reserve you choose, and when space runs out it makes room by dropping the games you've played least recently.
+- **A main menu folder of everything on the card.** **@Cached** sits at the top of the main menu, one folder per system.
+- **Invisible.** No paths change. Favorites, recents, MGLs, the Remote app and PlayLog all keep working as before.
+- **Polite.** It copies only while you're in the menu, at the lowest priority, on the CPU core MiSTer's main program doesn't use. It never touches physical-disc play.
+- **Safe.** It only ever reads from your share; the one exception is the optional `cached_folder`, which is off by default. If a game's SD copy changes (a computer core saving to its disk image), that game is kept, never silently deleted.
+
+## How it works
 
 - **Share connected (online):** cached games are bind-mounted over their own paths on the share, so MiSTer reads them from the SD card. That stops large CD images (CHD, cue/bin) from stuttering over the network. Nothing else changes: recents, favorites, MGLs, mrext Remote and PlayLog keep the same paths.
 - **Share unavailable (offline):** whenever the share can't be reached, for any reason (away from home, no network, Wi-Fi down, the NAS off), the cache itself is mounted at `cifs/games`. The same paths still work for every cached game.
 
-Python 3.9 standard library only, as shipped with MiSTer Linux.
+Python 3.9 standard library only, as shipped with MiSTer Linux. Nothing to compile, no packages to install.
 
 ## How it picks games
 
@@ -81,6 +97,7 @@ gamecache.sh sync            check now
 gamecache.sh pin [PATH|last] always keep a game (last = the last game played)
 gamecache.sh unpin PATH
 gamecache.sh evict PATH      remove one game now (it may come back if it still ranks)
+gamecache.sh evict --force PATH  the same, even if it changed on the SD card (discards the changes)
 gamecache.sh offline|online  switch now (manual offline holds until "online" or a reboot)
 gamecache.sh service start|stop|restart|status
 gamecache.sh uninstall       stops it, removes the binds and the boot entry, keeps the cache
@@ -101,6 +118,16 @@ At boot it waits for `cifs_mount.sh` (up to `offline_wait` seconds). If the shar
 While in the menu:
 - **Offline:** if the share server answers on port 445 again (`auto_reconnect`), the cache is unmounted and `cifs_mount.sh` remounts the share.
 - **Online:** if the server stops answering 3 checks in a row (`auto_offline`), it switches to the cache. With `check_interval = 60` that's about 3 minutes.
+- **Unmounted by hand:** if the share disappears without gamecache doing it (`cifs_umount.sh` or `umount`), gamecache leaves it alone. It mounts nothing in its place and doesn't reconnect, until you mount the share again with `cifs_mount.sh` or run `gamecache.sh online`. A reboot goes back to automatic.
+
+## Games changed on the SD card
+
+Cached files are copies, and the share is never written to. If something writes to a cached file, such as a computer core saving into its `.dsk`, `.d64` or `.hdf` disk image, the change exists only on the SD card. gamecache checks every cached file against the size and date it was copied with. A game that has changed is:
+- never removed to make room, and never replaced with a fresh copy from the share
+- listed under "changed on the SD card" in `gamecache.sh status`
+- removed only by `gamecache.sh evict --force PATH`, which discards the changes
+
+To keep the changes, copy the file from `/media/fat/gamecache/files/` back to the share.
 
 ## @Cached in the main menu
 
@@ -127,7 +154,7 @@ The folder needs an empty mount point, so online it creates `<system>/Cached` on
 
 ## Status
 
-Tested on one MiSTer (DE10-Nano, Wi-Fi, a Synology SMB share) with PlayLog running: caching at home, launching cached games, switching offline and back, the @Cached menu, and the optical drive guard. Also tested: a cold boot with the share unreachable. Not yet tested: the `cached_folder` option.
+Tested on one MiSTer (DE10-Nano, Wi-Fi, a Synology SMB share) with PlayLog running: caching at home, launching cached games, switching offline and back, the @Cached menu, the optical drive guard, protection of changed files, and a manual `cifs_umount.sh` / `cifs_mount.sh`. Also tested: a cold boot with the share unreachable. Not yet tested: the `cached_folder` option.
 
 ## Tests
 
