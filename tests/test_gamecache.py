@@ -1,0 +1,198 @@
+import os
+import sys
+import tempfile
+import time
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+os.environ.setdefault("GAMECACHE_LOG", os.path.join(tempfile.gettempdir(), "gamecache-test.log"))
+import gamecache as gc  # noqa: E402
+
+SHARE = "/media/fat/cifs/games"
+
+
+class Paths(unittest.TestCase):
+    def test_share_rel(self):
+        self.assertEqual(gc.share_rel(SHARE + "/PSX/a.chd", SHARE), "PSX/a.chd")
+        self.assertEqual(gc.share_rel("cifs/games/PSX/a.chd", SHARE), "PSX/a.chd")
+        self.assertIsNone(gc.share_rel("/media/fat/games/PSX/a.chd", SHARE))
+        self.assertIsNone(gc.share_rel(SHARE, SHARE))
+
+    def test_unit_root(self):
+        self.assertEqual(gc.unit_root("MegaDrive/T/x.zip/x.md"), "MegaDrive/T/x.zip")
+        self.assertEqual(gc.unit_root("PSX/USA/x.cue"), "PSX/USA/x.cue")
+        self.assertEqual(gc.unit_root("A/b.ZIP/c/d.bin"), "A/b.ZIP")
+
+
+class Parsers(unittest.TestCase):
+    def test_cue(self):
+        text = 'FILE "Game (Track 1).bin" BINARY\n  TRACK 01 MODE2/2352\nfile track2.bin BINARY\nREM x\n'
+        self.assertEqual(gc.parse_cue(text), ["Game (Track 1).bin", "track2.bin"])
+
+    def test_gdi(self):
+        text = '3\n1 0 4 2352 track01.bin 0\n2 600 0 2352 "track 02.raw" 0\n3 45000 4 2352 track03.bin 0\n'
+        self.assertEqual(gc.parse_gdi(text), ["track01.bin", "track 02.raw", "track03.bin"])
+
+    def test_m3u(self):
+        self.assertEqual(gc.parse_m3u("#EXTM3U\nDisc 1.chd\n\nDisc 2.chd\n"), ["Disc 1.chd", "Disc 2.chd"])
+
+    def test_time(self):
+        t = gc.parse_time("2026-12-15T18:48:40.42319362-08:00")
+        from datetime import datetime, timedelta, timezone
+        want = datetime(2026, 12, 15, 18, 48, 40, 423193, tzinfo=timezone(timedelta(hours=-8))).timestamp()
+        self.assertAlmostEqual(t, want, places=3)
+        self.assertAlmostEqual(gc.parse_time("2026-12-15T18:48:40.5Z") % 1, 0.5, places=3)
+        self.assertEqual(gc.parse_time(""), 0.0)
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def put(self, rel, data=b"x"):
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(data)
+
+    def test_cue_unit(self):
+        self.put("PSX/G/G.cue", b'FILE "G (Track 1).bin" BINARY\nFILE "G (Track 2).bin" BINARY\n')
+        self.put("PSX/G/G (Track 1).bin", b"a" * 10)
+        self.put("PSX/G/G (Track 2).bin", b"b" * 5)
+        files = gc.unit_files(gc.Resolver(self.root), "PSX/G/G.cue")
+        self.assertEqual(files, ["PSX/G/G.cue", "PSX/G/G (Track 1).bin", "PSX/G/G (Track 2).bin"])
+
+    def test_case_fallback(self):
+        self.put("PSX/G/G.cue", b'FILE "TRACK.BIN" BINARY\n')
+        self.put("PSX/G/track.bin")
+        res = gc.Resolver(self.root)
+        files = gc.unit_files(res, "PSX/G/G.cue")
+        # Case-insensitive filesystems report the cue's spelling; case-sensitive ones the real one.
+        self.assertEqual(len(files), 2)
+        self.assertEqual(files[1].lower(), "psx/g/track.bin")
+
+    def test_m3u_unit(self):
+        self.put("PSX/M/M.m3u", b"D1.cue\nD2.chd\n")
+        self.put("PSX/M/D1.cue", b'FILE "D1.bin" BINARY\n')
+        self.put("PSX/M/D1.bin")
+        self.put("PSX/M/D2.chd")
+        files = gc.unit_files(gc.Resolver(self.root), "PSX/M/M.m3u")
+        self.assertEqual(files, ["PSX/M/M.m3u", "PSX/M/D1.cue", "PSX/M/D1.bin", "PSX/M/D2.chd"])
+
+    def test_missing(self):
+        with self.assertRaises(FileNotFoundError):
+            gc.unit_files(gc.Resolver(self.root), "PSX/none.chd")
+
+    def test_unsafe_refs_ignored(self):
+        self.put("PSX/G/G.cue", b'FILE "../../etc/passwd" BINARY\nFILE "/abs.bin" BINARY\n')
+        self.assertEqual(gc.unit_files(gc.Resolver(self.root), "PSX/G/G.cue"), ["PSX/G/G.cue"])
+
+    def test_support(self):
+        self.put("TGFX16-CD/cd_bios.rom", b"r" * 100)
+        self.put("TGFX16-CD/big.rom", b"r" * 3000)
+        self.put("TGFX16-CD/game.chd")
+        out = gc.support_files(gc.Resolver(self.root), "TGFX16-CD", ["*.rom"], 1000)
+        self.assertEqual(out, ["TGFX16-CD/cd_bios.rom"])
+
+    def test_recents(self):
+        def rec(d, n):
+            return d.encode().ljust(1024, b"\0") + n.encode().ljust(256, b"\0") + b"\0" * 256
+        data = (rec("cifs/games/Jaguar/R/AvP.zip", "AvP.j64") + rec("cifs/games/GBA/Borders", "x.bor")
+                + rec("games/NES", "local.nes") + rec("cifs/games/PSX/USA", "FF.cue"))
+        cfgdir = os.path.join(self.root, "config")
+        os.makedirs(cfgdir)
+        with open(os.path.join(cfgdir, "Jaguar_recent_1.cfg"), "wb") as fh:
+            fh.write(data.ljust(24576, b"\0"))
+        out = gc.read_recents(cfgdir, SHARE, 30, 3, ["bor"])
+        self.assertEqual(sorted(out), ["Jaguar/R/AvP.zip"])
+        out = gc.read_recents(cfgdir, SHARE, 30, 4, ["bor"])
+        self.assertEqual(sorted(out), ["Jaguar/R/AvP.zip", "PSX/USA/FF.cue"])
+        self.assertTrue(out["Jaguar/R/AvP.zip"].last > out["PSX/USA/FF.cue"].last)
+
+
+class Choose(unittest.TestCase):
+    def cfg(self, **kw):
+        c = gc.Config(path="/nonexistent.ini", overrides={k: str(v) for k, v in kw.items()})
+        return c
+
+    def test_rank_budget_and_filters(self):
+        now = time.time()
+        cands = [
+            gc.Candidate("PSX/a.chd", last=now - 10, plays=1, seconds=600),
+            gc.Candidate("PSX/b.chd", last=now - 5, plays=3, seconds=60),       # too short
+            gc.Candidate("Saturn/c.cue", last=now - 1, plays=2, seconds=900),
+            gc.Candidate("NES/d.zip", last=now - 100, plays=9, seconds=9000),
+            gc.Candidate("PSX/e.chd", last=now - 2, source="recents", plays=1),
+            gc.Candidate("SNES/pin.zip", pinned=True, source="pin"),
+        ]
+        sizes = {"PSX/a.chd": 500, "PSX/b.chd": 500, "Saturn/c.cue": 700, "NES/d.zip": 1,
+                 "PSX/e.chd": 400, "SNES/pin.zip": 2}
+        desired, skipped = gc.choose(cands, self.cfg(), sizes.get, lambda s: 0, 1200, now)
+        self.assertEqual([c.unit for c in desired], ["SNES/pin.zip", "Saturn/c.cue", "PSX/e.chd", "NES/d.zip"])
+        self.assertIn(("PSX/a.chd", "does not fit"), [(c.unit, w) for c, w in skipped])
+
+        desired, _ = gc.choose(cands, self.cfg(rank="plays"), sizes.get, lambda s: 0, None, now)
+        self.assertEqual(desired[1].unit, "NES/d.zip")
+
+        desired, _ = gc.choose(cands, self.cfg(include_systems="PSX", min_size_mb=0), sizes.get,
+                               lambda s: 0, None, now)
+        self.assertEqual([c.unit for c in desired], ["SNES/pin.zip", "PSX/e.chd", "PSX/a.chd"])
+
+        desired, _ = gc.choose(cands, self.cfg(max_games=1), sizes.get, lambda s: 0, None, now)
+        self.assertEqual([c.unit for c in desired], ["SNES/pin.zip", "Saturn/c.cue"])
+
+    def test_support_counted_once_per_system(self):
+        now = time.time()
+        cands = [gc.Candidate("PSX/a.chd", last=now, plays=1, seconds=600, source="recents"),
+                 gc.Candidate("PSX/b.chd", last=now - 1, plays=1, seconds=600, source="recents")]
+        desired, _ = gc.choose(cands, self.cfg(), lambda u: 100, lambda s: 50, 250, now)
+        self.assertEqual(len(desired), 2)
+
+    def test_playlog_candidates_merge_zip(self):
+        games = [
+            {"path": SHARE + "/MD/x.zip/x.md", "plays": 2, "time": 100, "lastPlayed": "2026-12-15T10:00:00-08:00"},
+            {"path": SHARE + "/MD/x.zip/x (alt).md", "plays": 1, "time": 50, "lastPlayed": "2026-12-16T10:00:00-08:00"},
+            {"path": "/media/fat/games/NES/local.nes", "plays": 5, "time": 999},
+        ]
+        out = gc.playlog_candidates(games, SHARE)
+        self.assertEqual(list(out), ["MD/x.zip"])
+        self.assertEqual((out["MD/x.zip"].plays, out["MD/x.zip"].seconds), (3, 150))
+
+
+class Copy(unittest.TestCase):
+    def test_copy_and_resume(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, "s.bin"), os.path.join(d, "out", "s.bin")
+            with open(src, "wb") as fh:
+                fh.write(os.urandom(gc.CHUNK * 2 + 123))
+            cfg = gc.Config(path="/nonexistent.ini")
+            calls = {"n": 0}
+
+            def stop_after_one():
+                calls["n"] += 1
+                return calls["n"] > 1
+            with self.assertRaises(gc.Paused):
+                gc.copy_file(src, dst, cfg, stop_after_one)
+            self.assertEqual(os.path.getsize(dst + ".part"), gc.CHUNK)
+            gc.copy_file(src, dst, cfg, lambda: False)
+            with open(src, "rb") as a, open(dst, "rb") as b:
+                self.assertEqual(a.read(), b.read())
+            self.assertFalse(os.path.exists(dst + ".part"))
+            self.assertEqual(int(os.path.getmtime(dst)), int(os.path.getmtime(src)))
+
+
+class Ini(unittest.TestCase):
+    def test_defaults_parse(self):
+        c = gc.Config(path="/nonexistent.ini")
+        self.assertEqual(c.int("max_size_gb"), 60)
+        self.assertTrue(c.bool("use_cache_online"))
+        self.assertEqual(c.list("support_files")[0], "*.rom")
+        self.assertEqual(c.str("stats_url"), "http://127.0.0.1:8182/api/playlog/games")
+
+
+if __name__ == "__main__":
+    unittest.main()

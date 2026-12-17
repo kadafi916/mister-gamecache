@@ -1,0 +1,83 @@
+# mister-gamecache
+
+Keeps SD card copies of the games you play from a network share (`cifs_mount.sh`) on a MiSTer.
+
+- **At home:** cached games are bind-mounted over their own paths on the share, so MiSTer reads them from the SD card. That stops large CD images (CHD, cue/bin) from stuttering over the network. Nothing else changes: recents, favorites, MGLs, mrext Remote and PlayLog keep the same paths.
+- **Away from home:** when the share can't be mounted, the cache itself is mounted at `cifs/games`. The same paths still work for every cached game.
+
+Python 3.9 standard library only, as shipped with MiSTer Linux.
+
+## How it picks games
+
+1. **PlayLog** (mrext), through the Remote API (`/api/playlog/games`): plays, play time and last played for every game.
+2. **MiSTer's recent-file lists** (`config/*_recent_*.cfg`), for games played before PlayLog was running.
+3. **Pins** (`/media/fat/gamecache/pins.txt`): games that are always kept.
+
+Games are ranked (`rank = recent | plays | time | score`) and kept until `max_size_gb` or `min_free_gb` is reached. Games that drop out of the ranking are removed, but never while offline.
+
+Each game is cached as a whole:
+- every track of a `.cue`, `.gdi` or `.ccd`
+- every disc in a `.m3u`
+- the whole `.zip` for paths inside a zip
+
+Each system that has a cached game also gets the small files at the top of its folder that cores need offline, such as `boot.rom` and `cd_bios.rom` (see `support_files`).
+
+By default, copies run only while the MiSTer menu is showing (`copy_during_play = no`), so they don't compete with a game for the network. A copy stops as soon as a core starts and resumes from where it stopped.
+
+## Install
+
+Copy `gamecache.py` to `/media/fat/Scripts/.config/gamecache/` and `gamecache.sh` to `/media/fat/Scripts/`. Then run:
+
+```
+/media/fat/Scripts/gamecache.sh install
+```
+
+This writes `/media/fat/Scripts/gamecache.ini` with every setting documented (an existing file is kept). It also adds a boot entry to `linux/user-startup.sh` and starts the service.
+
+Requirements:
+- `cifs_mount.sh` mounting the share at `/media/fat/cifs/games`
+- mrext Remote and PlayLog running. Without them only the recent-file lists are used, and nothing is ever removed.
+
+## Commands
+
+```
+gamecache.sh                 status, and check for new games now (also from the Scripts menu)
+gamecache.sh status [--all]  --all lists every cached game
+gamecache.sh plan            what would be cached or removed, changes nothing
+gamecache.sh sync            check now
+gamecache.sh pin [PATH|last] always keep a game (last = the last game played)
+gamecache.sh unpin PATH
+gamecache.sh evict PATH      remove one game now (it may come back if it still ranks)
+gamecache.sh offline|online  switch now (manual offline holds until "online" or a reboot)
+gamecache.sh service start|stop|restart|status
+gamecache.sh uninstall       stops it, removes the binds and the boot entry, keeps the cache
+```
+
+PATH is under the share (`PSX/USA/Game.chd`) or absolute (`/media/fat/cifs/games/...`).
+
+Files:
+- log: `/tmp/gamecache.log`
+- status: `/tmp/gamecache/status.json`
+- cache: `/media/fat/gamecache/files/` (it mirrors the share; partial copies are in `partial/`)
+- state: `/media/fat/gamecache/state.json`
+
+## Online and offline
+
+At boot it waits for `cifs_mount.sh` (up to `offline_wait` seconds). If the share is mounted, it runs online. If not, the cache is bind-mounted at `cifs/games`.
+
+While in the menu:
+- **Offline:** if the share server answers on port 445 again (`auto_reconnect`), the cache is unmounted and `cifs_mount.sh` remounts the share.
+- **Online:** if the server stops answering 3 checks in a row (`auto_offline`), it switches to the cache.
+
+## Limits
+
+- **Offline, cached systems only list cached games.** A system with a cached game shows only its cached games. Other systems fall back to `/media/fat/games` on the SD card. Search results from the Remote's index still list everything; uncached games won't load.
+- **Arcade isn't handled.** MRA files and their ROM zips aren't followed.
+- **Saves are unaffected.** They always go to `/media/fat/saves`, so they work the same online and offline.
+- **Cached copies can lag behind the share.** If a game changes on the share, the copy is refreshed at the next check (`refresh_changed`). Until then, the cached copy is what loads.
+
+## Tests
+
+```
+python3 -m unittest discover -s tests
+```
