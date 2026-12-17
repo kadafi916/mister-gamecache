@@ -3,8 +3,9 @@
 
 Runs on the MiSTer (Python 3.9, no third-party modules). Online, cached games
 are bind-mounted over their paths on the share, so MiSTer reads them from the
-SD card. Offline, the whole cache is mounted where the share would be, so the
-same paths (recents, favorites, MGLs) keep working away from home.
+SD card. Offline (the share is unreachable for any reason: away from home, no
+network, NAS off), the whole cache is mounted where the share would be, so the
+same paths (recents, favorites, MGLs) keep working.
 
 See README.md and gamecache.ini for the settings.
 """
@@ -88,7 +89,7 @@ support_files = *.rom,*bios*,boot*,*.lo,*.sfix,*.sp1,*.xml
 support_max_mb = 8
 
 ; --- Behaviour ---
-use_cache_online = yes   ; read cached games from the SD card even at home
+use_cache_online = yes   ; read cached games from the SD card even when the share is connected
 offline_mode = yes       ; mount the cache in place of the share when it is unreachable
 offline_wait = 240       ; seconds to wait at boot for cifs_mount.sh before going offline
 auto_reconnect = yes     ; switch back to the share when it is reachable again (in the menu)

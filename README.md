@@ -2,8 +2,8 @@
 
 Keeps SD card copies of the games you play from a network share (`cifs_mount.sh`) on a MiSTer.
 
-- **At home:** cached games are bind-mounted over their own paths on the share, so MiSTer reads them from the SD card. That stops large CD images (CHD, cue/bin) from stuttering over the network. Nothing else changes: recents, favorites, MGLs, mrext Remote and PlayLog keep the same paths.
-- **Away from home:** when the share can't be mounted, the cache itself is mounted at `cifs/games`. The same paths still work for every cached game.
+- **Share connected (online):** cached games are bind-mounted over their own paths on the share, so MiSTer reads them from the SD card. That stops large CD images (CHD, cue/bin) from stuttering over the network. Nothing else changes: recents, favorites, MGLs, mrext Remote and PlayLog keep the same paths.
+- **Share unavailable (offline):** whenever the share can't be reached, for any reason (away from home, no network, Wi-Fi down, the NAS off), the cache itself is mounted at `cifs/games`. The same paths still work for every cached game.
 
 Python 3.9 standard library only, as shipped with MiSTer Linux.
 
