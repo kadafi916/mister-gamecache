@@ -228,5 +228,70 @@ class CachedFolder(unittest.TestCase):
             self.assertEqual(os.readlink(os.path.join(view, "a.chd")), "/elsewhere/a.chd")
 
 
+
+class Menu(unittest.TestCase):
+    SYSTEMS = [
+        {"id": "PSX", "rbf": "_Console/PSX", "folders": ["PSX"],
+         "slots": [{"exts": [".cue", ".chd"], "type": "s", "delay": 1, "index": 1, "reset": [0, 0]}]},
+        {"id": "GameboyColor", "rbf": "_Console/Gameboy", "folders": ["GAMEBOY", "GBC"], "setname": "GBC",
+         "slots": [{"exts": [".gbc"], "type": "f", "delay": 2, "index": 1, "reset": [0, 0]}]},
+    ]
+
+    def test_bundled_table(self):
+        systems = gc.load_systems()
+        self.assertTrue(systems)
+        s, slot = gc.find_slot(systems, "megadrive", "MegaDrive/x.zip/x.md")
+        self.assertEqual(s["rbf"], "_Console/MegaDrive")
+        self.assertEqual(gc.find_slot(systems, "PSX", "PSX/readme.txt"), (None, None))
+
+    def test_mgl_text_and_target(self):
+        s, slot = gc.find_slot(self.SYSTEMS, "GBC", "GBC/a & b.gbc")
+        text = gc.mgl_text(s, slot, SHARE + "/GBC/a & b.gbc")
+        self.assertEqual(text, '<mistergamedescription>\n\t<rbf>_Console/Gameboy</rbf>\n'
+                               '\t<setname>GBC</setname>\n'
+                               '\t<file delay="2" type="f" index="1" '
+                               'path="../../../../../media/fat/cifs/games/GBC/a &amp; b.gbc"/>\n'
+                               '</mistergamedescription>')
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.mgl")
+            with open(p, "w") as fh:
+                fh.write(text)
+            self.assertEqual(gc.mgl_target(p), SHARE + "/GBC/a & b.gbc")
+
+    def test_entries_and_zip(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "GBC"))
+            with zipfile.ZipFile(os.path.join(d, "GBC/z.zip"), "w") as z:
+                z.writestr("Game: One.gbc", b"x")
+                z.writestr("readme.txt", b"x")
+            units = {"GBC/z.zip": {}, "PSX/USA/g.cue": {}, "PSX/g.cue": {}, "PSX/notes.txt": {}}
+            out = gc.menu_entries(units, self.SYSTEMS, d, SHARE)
+            self.assertEqual(sorted(out), ["_GBC/Game_ One.mgl", "_PSX/g (2).mgl", "_PSX/g.mgl"])
+            self.assertIn("/GBC/z.zip/Game: One.gbc", out["_GBC/Game_ One.mgl"])
+
+    def test_playlog_from_menu(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "_PSX", "g.mgl")
+            os.makedirs(os.path.dirname(p))
+            s, slot = gc.find_slot(self.SYSTEMS, "PSX", "PSX/g.chd")
+            with open(p, "w") as fh:
+                fh.write(gc.mgl_text(s, slot, SHARE + "/PSX/g.chd"))
+            out = gc.playlog_candidates([{"path": p, "plays": 2, "time": 60}], SHARE, d)
+            self.assertEqual(list(out), ["PSX/g.chd"])
+
+    def test_menu_name(self):
+        class C:
+            def __init__(self, v):
+                self.v = v
+
+            def str(self, _):
+                return self.v
+        self.assertEqual(gc.menu_name(C("_@Cached")), "_@Cached")
+        self.assertEqual(gc.menu_name(C("@Cached")), "")
+        self.assertEqual(gc.menu_name(C("_a/b")), "")
+        self.assertEqual(gc.menu_name(C("")), "")
+
+
 if __name__ == "__main__":
     unittest.main()

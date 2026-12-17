@@ -33,7 +33,7 @@ By default, copies run only while the MiSTer menu is showing (`copy_during_play 
 
 ## Install
 
-Copy `gamecache.py` to `/media/fat/Scripts/.config/gamecache/` and `gamecache.sh` to `/media/fat/Scripts/`. Then run:
+Copy `gamecache.py` and `systems.json` to `/media/fat/Scripts/.config/gamecache/` and `gamecache.sh` to `/media/fat/Scripts/`. Then run:
 
 ```
 /media/fat/Scripts/gamecache.sh install
@@ -75,6 +75,16 @@ At boot it waits for `cifs_mount.sh` (up to `offline_wait` seconds). If the shar
 While in the menu:
 - **Offline:** if the share server answers on port 445 again (`auto_reconnect`), the cache is unmounted and `cifs_mount.sh` remounts the share.
 - **Online:** if the server stops answering 3 checks in a row (`auto_offline`), it switches to the cache. With `check_interval = 60` that's about 3 minutes.
+
+## @Cached in the main menu
+
+`menu_folder = _@Cached` (the default) keeps a folder of launchers (MGL files) on the SD card: main menu → **@Cached** → system → game. It lists every cached game, sorts above Arcade, Computer and Console, and works online and offline. Nothing is written to the share.
+
+- Each launcher loads the game from its usual `cifs/games` path, so PlayLog and recents credit the real game. mrext reads the game out of the MGL when it's launched from the menu.
+- Cores and file slots come from `systems.json`, built from Zaparoo Core's `mister/catalog/catalog.json` (GPL-3.0), the table mrext uses to launch games. Rebuild it with `tools/make_systems.py catalog.json > systems.json`.
+- Games inside zips get a launcher for the loadable file inside the zip (up to 8 per zip).
+- Files no core loads directly (BIOS dumps, readme files) get no launcher.
+- Only `.mgl` files and empty folders inside `menu_folder` are ever deleted. Set `menu_folder =` (empty) to remove the menu folder.
 
 ## Cached folder (optional)
 

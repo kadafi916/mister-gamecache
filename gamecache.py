@@ -24,10 +24,11 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -35,6 +36,7 @@ INI_PATH = os.environ.get("GAMECACHE_INI", SCRIPTS_DIR + "/gamecache.ini")
 RUN_DIR = os.environ.get("GAMECACHE_RUN", "/tmp/gamecache")
 LOG_PATH = os.environ.get("GAMECACHE_LOG", "/tmp/gamecache.log")
 SRC_VIEW = RUN_DIR + "/src"
+SYSTEMS_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "systems.json")
 VIEWS_DIR = RUN_DIR + "/views"  # tmpfs: exFAT can't hold the symlinks
 LOCK_PATH = RUN_DIR + "/daemon.lock"
 PID_PATH = RUN_DIR + "/daemon.pid"
@@ -108,6 +110,12 @@ server =                 ; share server; empty = SERVER from cifs_mount.ini
 dry_run = no             ; log what would happen without copying, mounting or deleting
 
 ; --- Browsing ---
+; A main menu folder of launchers (MGL files) for every cached game, one
+; subfolder per system. Must start with _ (MiSTer only lists those in the
+; main menu, without the _). _@Cached shows as "@Cached", above Arcade,
+; Computer and Console. Works online and offline. Empty = off.
+menu_folder = _@Cached
+
 ; A folder inside each system folder that lists just that system's cached
 ; games (as links), e.g. cifs/games/PSX/Cached. Empty = off. Online this
 ; creates the empty folder on the share itself (so the share must be
@@ -320,6 +328,112 @@ def sync_links(view, rests, target_root):
             os.rmdir(dirpath)
 
 
+# --------------------------------------------------------------------------
+# Main menu launchers (MGL)
+
+_systems = None
+
+
+def load_systems(path=SYSTEMS_JSON):
+    global _systems
+    if _systems is None:
+        try:
+            with open(path) as fh:
+                _systems = json.load(fh)["systems"]
+        except (OSError, ValueError, KeyError) as e:
+            log("can't read %s: %s" % (path, e))
+            _systems = []
+    return _systems
+
+
+def menu_name(cfg):
+    name = cfg.str("menu_folder").strip().strip("/")
+    if not name.startswith("_") or "/" in name or name in ("_", "_.", "_.."):
+        return ""
+    return name
+
+
+def find_slot(systems, folder, game):
+    """The core and file slot that loads game (a path under the share) from
+    the share folder `folder`, as mrext and Zaparoo would launch it."""
+    ext = os.path.splitext(game)[1].lower()
+    folder = folder.lower()
+    for system in systems:
+        if folder in (f.lower() for f in system["folders"]):
+            for slot in system["slots"]:
+                if ext in slot["exts"]:
+                    return system, slot
+    return None, None
+
+
+def _xml(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def mgl_text(system, slot, path):
+    out = "<mistergamedescription>\n\t<rbf>%s</rbf>\n" % _xml(system["rbf"])
+    if system.get("setname"):
+        out += "\t<setname%s>%s</setname>\n" % (' same_dir="1"' if system.get("same_dir") else "",
+                                                _xml(system["setname"]))
+    out += '\t<file delay="%d" type="%s" index="%d" path="../../../../..%s"/>\n' % (
+        slot["delay"], slot["type"], slot["index"], _xml(path))
+    reset = slot.get("reset") or [0, 0]
+    if reset[0] > 0:
+        out += '\t<reset delay="%d" hold="%d"/>\n' % (reset[0], reset[1])
+    return out + "</mistergamedescription>"
+
+
+def mgl_target(path):
+    """The game an MGL from the menu folder launches (absolute), or None."""
+    try:
+        with open(path) as fh:
+            m = re.search(r'<file [^>]*path="(?:\.\./)*\.\.(/[^"]+)"', fh.read())
+    except OSError:
+        return None
+    if not m:
+        return None
+    return m.group(1).replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+def launch_paths(unit, files_dir, limit=8):
+    """Paths under the share that start a cached game: the unit itself, or
+    the loadable files inside a cached zip."""
+    if not unit.lower().endswith(".zip"):
+        return [unit]
+    try:
+        with zipfile.ZipFile(os.path.join(files_dir, unit)) as z:
+            names = [n for n in z.namelist() if not n.endswith("/")]
+    except (OSError, zipfile.BadZipFile):
+        return []
+    return [unit + "/" + n for n in names[:limit * 4]]
+
+
+_BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def menu_entries(units, systems, files_dir, share_dir):
+    """menu path (_System/Name.mgl) -> MGL text for every cached game."""
+    out = {}
+    for unit in sorted(units):
+        folder = system_of(unit)
+        made = 0
+        for game in launch_paths(unit, files_dir):
+            system, slot = find_slot(systems, folder, game)
+            if system is None:
+                continue
+            base = _BAD_NAME.sub("_", os.path.splitext(os.path.basename(game))[0]).strip() or "game"
+            key = "_%s/%s.mgl" % (folder, base)
+            n = 2
+            while key in out:
+                key = "_%s/%s (%d).mgl" % (folder, base, n)
+                n += 1
+            out[key] = mgl_text(system, slot, os.path.join(share_dir, game))
+            made += 1
+            if made >= 8:
+                break
+    return out
+
+
 def parse_cue(text):
     names = []
     for line in text.splitlines():
@@ -490,10 +604,13 @@ def parse_time(s):
         return 0.0
 
 
-def playlog_candidates(games, share_dir):
+def playlog_candidates(games, share_dir, menu_dir=""):
     out = {}
     for g in games:
-        rel = share_rel(g.get("path", ""), share_dir)
+        path = g.get("path", "")
+        if menu_dir and path.lower().endswith(".mgl") and path.startswith(menu_dir + "/"):
+            path = mgl_target(path) or path  # launched from the menu folder
+        rel = share_rel(path, share_dir)
         if not rel:
             continue
         unit = unit_root(rel)
@@ -996,8 +1113,9 @@ class Cache:
         cfg = self.cfg
         cands, stats_ok = {}, True
         try:
+            menu_dir = os.path.join(MISTER_ROOT, menu_name(cfg)) if menu_name(cfg) else ""
             cands.update(fold_view_paths(playlog_candidates(fetch_playlog(cfg.str("stats_url")),
-                                                            cfg.share_dir), folder_name(cfg)))
+                                                            cfg.share_dir, menu_dir), folder_name(cfg)))
         except Exception as e:  # noqa: BLE001 - any failure means no stats this round
             log("PlayLog stats unavailable: %s" % e)
             stats_ok = False
@@ -1181,6 +1299,7 @@ class Cache:
         self.apply_binds(files)  # use it right away, not at the end of a long sync
         if unit:
             self.update_views()
+            self.update_menu()
         return True
 
     def apply_binds(self, files=None):
@@ -1326,6 +1445,58 @@ class Cache:
             self.state.save()
         self.status["folders"] = sorted(s for s in want if folders.get(s) == name)
 
+    def update_menu(self):
+        """Keep the main menu folder of MGL launchers in step with the cache.
+        Only .mgl files and empty folders inside it are ever removed."""
+        cfg = self.cfg
+        if cfg.dry:
+            return
+        name = menu_name(cfg)
+        want = menu_entries(self.state.units, load_systems(), cfg.files_dir, cfg.share_dir) if name else {}
+        sig = (name, hash(tuple(sorted(want.items()))))
+        if sig == self.__dict__.get("_menu_sig"):
+            return  # nothing changed since the last write
+        used = self.state.data.get("menu") or ""
+        roots = [r for r in {used, name} if r]
+        for r in roots:
+            root = os.path.join(MISTER_ROOT, r)
+            keep = want if r == name else {}
+            for dirpath, dirs, files in os.walk(root, topdown=False):
+                for f in files:
+                    path = os.path.join(dirpath, f)
+                    if f.lower().endswith(".mgl") and os.path.relpath(path, root) not in keep:
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+                try:
+                    if not os.listdir(dirpath):
+                        os.rmdir(dirpath)
+                except OSError:
+                    pass
+        written = 0
+        for rel, text in want.items():
+            path = os.path.join(MISTER_ROOT, name, rel)
+            try:
+                with open(path) as fh:
+                    if fh.read() == text:
+                        continue
+            except OSError:
+                pass
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as fh:
+                    fh.write(text)
+                written += 1
+            except OSError as e:
+                log("can't write %s: %s" % (path, e))
+        if written:
+            log("menu %s: %d launchers (%d new or changed)" % (name, len(want), written))
+        if used != name:
+            self.state.data["menu"] = name
+            self.state.save()
+        self._menu_sig = sig
+
     # -- main loop ----------------------------------------------------------
 
     def handle_request(self):
@@ -1374,11 +1545,13 @@ class Cache:
             if full:
                 self.sync()
                 self.update_views()
+                self.update_menu()
         elif mode == "offline":
             self.status["mode"] = "offline (manual)" if self.forced_offline else "offline"
             if cfg.bool("auto_reconnect") and not self.forced_offline and in_menu() and self.reachable():
                 self.go_online()
             self.update_views()
+            self.update_menu()
         else:
             self.status["mode"] = "no share"
             if cfg.bool("offline_mode") and (self.state.units or self.state.support) and not cifs_mount_running():
@@ -1750,6 +1923,8 @@ def cmd_uninstall(args):
     if online:
         cache.state.save()
     shutil.rmtree(VIEWS_DIR, ignore_errors=True)
+    cfg.values["menu_folder"] = ""  # remove the menu launchers
+    cache.update_menu()
     if top_mount(SRC_VIEW):
         umount(SRC_VIEW, None, lazy=True)
     print("binds removed. The cached games are still in %s (delete it to free the space)." % cfg.cache_dir)

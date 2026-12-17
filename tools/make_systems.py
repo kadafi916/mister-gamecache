@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Build systems.json (folder -> core and MGL slot) from Zaparoo Core's
+mister/catalog/catalog.json (GPL-3.0), the table mrext uses to launch games.
+
+    python3 tools/make_systems.py path/to/catalog.json > systems.json
+"""
+import json
+import sys
+
+
+def main(path):
+    with open(path) as fh:
+        cat = json.load(fh)
+    out = []
+    for sid, c in sorted(cat["systems"].items()):
+        slots = []
+        for s in c.get("slots", []):
+            m = s.get("mgl")
+            if not m:
+                continue  # launches directly (mra, mgl): no MGL needed
+            slots.append({"exts": [e.lower() for e in s.get("extensions", [])],
+                          "type": m.get("method", "f"), "delay": m.get("delay", 0),
+                          "index": m.get("index", 0),
+                          "reset": [m.get("resetDelay", 0), m.get("resetHold", 0)]})
+        if not c.get("rbf") or not slots or not c.get("folders"):
+            continue
+        e = {"id": sid, "rbf": c["rbf"], "folders": c["folders"], "slots": slots}
+        if c.get("setName"):
+            e["setname"] = c["setName"]
+            if c.get("setNameSameDir"):
+                e["same_dir"] = True
+        out.append(e)
+    json.dump({"source": "Zaparoo Core mister/catalog/catalog.json (GPL-3.0)", "systems": out},
+              sys.stdout, indent=0, separators=(",", ":"))
+    sys.stdout.write("\n")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
