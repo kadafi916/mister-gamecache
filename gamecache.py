@@ -7,7 +7,10 @@ SD card. Offline (the share is unreachable for any reason: away from home, no
 network, NAS off), the whole cache is mounted where the share would be, so the
 same paths (recents, favorites, MGLs) keep working.
 
-See README.md and gamecache.ini for the settings.
+See README.md and gamecache.ini for the settings. Needs:
+  cifs_mount.sh  https://github.com/MiSTer-devel/Scripts_MiSTer
+  mrext Remote and PlayLog  https://github.com/wizzomafizzo/mrext
+  systems.json from Zaparoo Core's catalog  https://github.com/ZaparooProject/zaparoo-core
 """
 
 import configparser

@@ -2,6 +2,9 @@
 """Build systems.json (folder -> core and MGL slot) from Zaparoo Core's
 mister/catalog/catalog.json (GPL-3.0), the table mrext uses to launch games.
 
+    https://github.com/ZaparooProject/zaparoo-core/blob/main/mister/catalog/catalog.json
+    https://github.com/wizzomafizzo/mrext
+
     python3 tools/make_systems.py path/to/catalog.json > systems.json
 """
 import json

@@ -9,7 +9,7 @@ Python 3.9 standard library only, as shipped with MiSTer Linux.
 
 ## How it picks games
 
-1. **PlayLog** (mrext), through the Remote API (`/api/playlog/games`): plays, play time and last played for every game.
+1. **PlayLog** ([mrext](https://github.com/wizzomafizzo/mrext/blob/main/docs/playlog.md)), through the [Remote API](https://github.com/wizzomafizzo/mrext/blob/main/docs/remote-api.md) (`/api/playlog/games`): plays, play time and last played for every game.
 2. **MiSTer's recent-file lists** (`config/*_recent_*.cfg`), for games played before PlayLog was running.
 3. **Pins** (`/media/fat/gamecache/pins.txt`): games that are always kept.
 
@@ -51,8 +51,12 @@ Copy `gamecache.py` and `systems.json` to `/media/fat/Scripts/.config/gamecache/
 This writes `/media/fat/Scripts/gamecache.ini` with every setting documented (an existing file is kept). It also adds a boot entry to `linux/user-startup.sh` and starts the service.
 
 Requirements:
-- `cifs_mount.sh` mounting the share at `/media/fat/cifs/games`
-- mrext Remote and PlayLog running. Without them only the recent-file lists are used, and nothing is ever removed.
+- **MiSTer Main and MiSTer Linux** ([Main_MiSTer](https://github.com/MiSTer-devel/Main_MiSTer), [Linux_Image_creator_MiSTer](https://github.com/MiSTer-devel/Linux_Image_creator_MiSTer)): the stock image provides Python 3.9 and the bind mounts. The @Cached menu uses Main's MGL launchers.
+- **`cifs_mount.sh`** from [Scripts_MiSTer](https://github.com/MiSTer-devel/Scripts_MiSTer), mounting the share at `/media/fat/cifs/games`.
+- **mrext [Remote](https://github.com/wizzomafizzo/mrext/blob/main/docs/remote.md) and [PlayLog](https://github.com/wizzomafizzo/mrext/blob/main/docs/playlog.md)** ([mrext](https://github.com/wizzomafizzo/mrext)), both running. Without them only the recent-file lists are used, and nothing is ever removed.
+
+Bundled data:
+- **`systems.json`** is built from [Zaparoo Core](https://github.com/ZaparooProject/zaparoo-core)'s [`mister/catalog/catalog.json`](https://github.com/ZaparooProject/zaparoo-core/blob/main/mister/catalog/catalog.json) (GPL-3.0). Nothing from Zaparoo needs to be installed.
 
 ## Commands
 
@@ -90,7 +94,7 @@ While in the menu:
 `menu_folder = _@Cached` (the default) keeps a folder of launchers (MGL files) on the SD card: main menu → **@Cached** → system → game. It lists every cached game, sorts above Arcade, Computer and Console, and works online and offline. Nothing is written to the share.
 
 - Each launcher loads the game from its usual `cifs/games` path, so PlayLog and recents credit the real game. mrext reads the game out of the MGL when it's launched from the menu.
-- Cores and file slots come from `systems.json`, built from Zaparoo Core's `mister/catalog/catalog.json` (GPL-3.0), the table mrext uses to launch games. Rebuild it with `tools/make_systems.py catalog.json > systems.json`.
+- Cores and file slots come from `systems.json`, built from [Zaparoo Core](https://github.com/ZaparooProject/zaparoo-core)'s [`mister/catalog/catalog.json`](https://github.com/ZaparooProject/zaparoo-core/blob/main/mister/catalog/catalog.json) (GPL-3.0), the table [mrext](https://github.com/wizzomafizzo/mrext) uses to launch games. Rebuild it with `tools/make_systems.py catalog.json > systems.json`.
 - Games inside zips get a launcher for the loadable file inside the zip (up to 8 per zip).
 - Files no core loads directly (BIOS dumps, readme files) get no launcher.
 - Only `.mgl` files and empty folders inside `menu_folder` are ever deleted. Set `menu_folder =` (empty) to remove the menu folder.
