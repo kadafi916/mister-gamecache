@@ -194,5 +194,39 @@ class Ini(unittest.TestCase):
         self.assertEqual(c.str("stats_url"), "http://127.0.0.1:8182/api/playlog/games")
 
 
+
+class CachedFolder(unittest.TestCase):
+    def test_view_to_unit(self):
+        self.assertEqual(gc.view_to_unit("PSX/Cached/USA/x.chd", "Cached"), "PSX/USA/x.chd")
+        self.assertEqual(gc.view_to_unit("PSX/cached/x.chd", "Cached"), "PSX/x.chd")
+        self.assertEqual(gc.view_to_unit("PSX/x.chd", "Cached"), "PSX/x.chd")
+        self.assertEqual(gc.view_to_unit("PSX/Cached/x.chd", ""), "PSX/Cached/x.chd")
+
+    def test_fold(self):
+        a = gc.Candidate("PSX/x.chd", "x", 10, 2, 60)
+        b = gc.Candidate("PSX/Cached/x.chd", "x", 20, 1, 30)
+        out = gc.fold_view_paths({a.unit: a, b.unit: b}, "Cached")
+        self.assertEqual(list(out), ["PSX/x.chd"])
+        c = out["PSX/x.chd"]
+        self.assertEqual((c.plays, c.seconds, c.last), (3, 90, 20))
+
+    def test_entries(self):
+        units = {"PSX/USA/g.cue": {"files": ["PSX/USA/g.cue", "PSX/USA/g (Track 1).bin"]},
+                 "SNES/s.sfc": {"files": ["SNES/s.sfc"]}}
+        self.assertEqual(gc.view_entries(units, "Cached"),
+                         {"PSX": {"USA/g.cue", "USA/g (Track 1).bin"}, "SNES": {"s.sfc"}})
+        self.assertEqual(gc.view_entries(units, ""), {})
+
+    def test_sync_links(self):
+        with tempfile.TemporaryDirectory() as d:
+            view = os.path.join(d, "v")
+            gc.sync_links(view, {"USA/g.cue", "USA/g.bin", "a.chd"}, "/share/PSX")
+            self.assertEqual(os.readlink(os.path.join(view, "USA/g.cue")), "/share/PSX/USA/g.cue")
+            gc.sync_links(view, {"a.chd"}, "/share/PSX")
+            self.assertEqual(os.listdir(view), ["a.chd"])  # stale links and empty dirs gone
+            gc.sync_links(view, {"a.chd"}, "/elsewhere")
+            self.assertEqual(os.readlink(os.path.join(view, "a.chd")), "/elsewhere/a.chd")
+
+
 if __name__ == "__main__":
     unittest.main()

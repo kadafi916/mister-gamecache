@@ -17,6 +17,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -26,7 +27,7 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -34,6 +35,7 @@ INI_PATH = os.environ.get("GAMECACHE_INI", SCRIPTS_DIR + "/gamecache.ini")
 RUN_DIR = os.environ.get("GAMECACHE_RUN", "/tmp/gamecache")
 LOG_PATH = os.environ.get("GAMECACHE_LOG", "/tmp/gamecache.log")
 SRC_VIEW = RUN_DIR + "/src"
+VIEWS_DIR = RUN_DIR + "/views"  # tmpfs: exFAT can't hold the symlinks
 LOCK_PATH = RUN_DIR + "/daemon.lock"
 PID_PATH = RUN_DIR + "/daemon.pid"
 WAKE_PATH = RUN_DIR + "/wake"
@@ -96,12 +98,22 @@ auto_reconnect = yes     ; switch back to the share when it is reachable again (
 auto_offline = yes       ; switch to the cache if the share drops while powered on (in the menu)
 copy_during_play = no    ; no = copy only while in the MiSTer menu, so games don't compete for the network
 bwlimit_kb = 0           ; copy speed limit in KB/s (0 = none)
-check_interval = 300     ; seconds between checks (also checks on every return to the menu)
+check_interval = 60      ; seconds between share checks (a quick connect to the server)
+sync_interval = 900      ; seconds between full checks for newly played games
+                         ; (a full check also runs every time you return to the menu)
 refresh_changed = yes    ; recopy a cached game when it changes on the share
 evict = yes              ; remove games that drop out of the ranking (never while offline)
 stats_url = http://127.0.0.1:8182/api/playlog/games   ; mrext Remote's PlayLog API
 server =                 ; share server; empty = SERVER from cifs_mount.ini
 dry_run = no             ; log what would happen without copying, mounting or deleting
+
+; --- Browsing ---
+; A folder inside each system folder that lists just that system's cached
+; games (as links), e.g. cifs/games/PSX/Cached. Empty = off. Online this
+; creates the empty folder on the share itself (so the share must be
+; writable from the MiSTer), removed again when the system has no cached
+; games left or this is turned off.
+cached_folder =
 """
 
 
@@ -236,6 +248,76 @@ def unit_root(rel):
 
 def system_of(rel):
     return rel.split("/", 1)[0]
+
+
+def folder_name(cfg):
+    """The cached_folder setting, or "" when off or not a plain folder name."""
+    name = cfg.str("cached_folder").strip().strip("/")
+    if "/" in name or name in (".", ".."):
+        return ""
+    return name
+
+
+def view_to_unit(unit, name):
+    """Map a game opened through the cached folder (PSX/Cached/x.chd) back to
+    its real path on the share (PSX/x.chd)."""
+    parts = unit.split("/")
+    if name and len(parts) > 2 and parts[1].lower() == name.lower():
+        return "/".join([parts[0]] + parts[2:])
+    return unit
+
+
+def fold_view_paths(cands, name):
+    out = {}
+    for unit, c in cands.items():
+        u = view_to_unit(unit, name)
+        prev = out.get(u)
+        if prev is None:
+            c.unit = u
+            out[u] = c
+            continue
+        prev.plays += c.plays
+        prev.seconds += c.seconds
+        prev.last = max(prev.last, c.last)
+        prev.pinned = prev.pinned or c.pinned
+    return out
+
+
+def view_entries(units, name):
+    """system -> paths (under the system folder) to link in its cached folder.
+    Every file of a game is linked, so cue sheets and m3u lists still find
+    their tracks and discs next to them."""
+    out = {}
+    if not name:
+        return out
+    for unit, e in units.items():
+        system = system_of(unit)
+        for f in e.get("files", []):
+            parts = f.split("/")
+            if len(parts) < 2 or parts[0] != system or parts[1].lower() == name.lower():
+                continue
+            out.setdefault(system, set()).add("/".join(parts[1:]))
+    return out
+
+
+def sync_links(view, rests, target_root):
+    """Make the tree under view hold exactly a symlink per path in rests,
+    each pointing at the same path under target_root."""
+    os.makedirs(view, exist_ok=True)
+    for dirpath, dirs, files in os.walk(view):
+        for f in files + [d for d in dirs if os.path.islink(os.path.join(dirpath, d))]:
+            path = os.path.join(dirpath, f)
+            rest = os.path.relpath(path, view)
+            if rest not in rests or os.readlink(path) != os.path.join(target_root, rest):
+                os.remove(path)
+    for rest in rests:
+        path = os.path.join(view, rest)
+        if not os.path.islink(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            os.symlink(os.path.join(target_root, rest), path)
+    for dirpath, dirs, files in os.walk(view, topdown=False):
+        if dirpath != view and not os.listdir(dirpath):
+            os.rmdir(dirpath)
 
 
 def parse_cue(text):
@@ -627,7 +709,7 @@ def umount(target, cfg, lazy=False):
 class State:
     def __init__(self, path):
         self.path = path
-        self.data = {"units": {}, "support": {}, "failed": {}}
+        self.data = {"units": {}, "support": {}, "failed": {}, "folders": {}}
         try:
             with open(path) as fh:
                 d = json.load(fh)
@@ -647,6 +729,11 @@ class State:
     @property
     def failed(self):
         return self.data["failed"]
+
+    @property
+    def folders(self):
+        """system -> cached_folder name that may exist on the share or in the cache."""
+        return self.data["folders"]
 
     def save(self):
         tmp = self.path + ".tmp"
@@ -687,6 +774,18 @@ def same_stat(a, b):
     return a[0] == b[0] and abs(a[1] - b[1]) <= 2
 
 
+def drop_cache(*files):
+    """Copied data won't be read again soon: don't let it push MiSTer's own
+    files out of its small RAM."""
+    if not hasattr(os, "posix_fadvise"):
+        return
+    for f in files:
+        try:
+            os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        except OSError:
+            pass
+
+
 def copy_file(src, dst, cfg, should_stop, part=None):
     """Copy src to dst through a resumable partial file (kept outside the game
     tree, so half-copied files never show up offline)."""
@@ -710,24 +809,29 @@ def copy_file(src, dst, cfg, should_stop, part=None):
         json.dump(want, fh)
     limit = cfg.int("bwlimit_kb") * 1024
     started, done = time.time(), 0
-    with open(src, "rb") as fi, open(part, "r+b" if pos else "wb") as fo:
+    buf = bytearray(CHUNK)  # one buffer for the whole copy
+    view = memoryview(buf)
+    with open(src, "rb", buffering=0) as fi, open(part, "r+b" if pos else "wb", buffering=0) as fo:
         fi.seek(pos)
         fo.seek(pos)
         fo.truncate()
         while True:
             if should_stop():
                 raise Paused()
-            buf = fi.read(CHUNK)
-            if not buf:
+            n = fi.readinto(buf)
+            if not n:
                 break
-            fo.write(buf)
-            done += len(buf)
+            w = 0
+            while w < n:
+                w += fo.write(view[w:n])
+            done += n
+            drop_cache(fi, fo)
             if limit:
                 ahead = done / float(limit) - (time.time() - started)
                 if ahead > 0:
                     time.sleep(ahead)
-        fo.flush()
         os.fsync(fo.fileno())
+        drop_cache(fi, fo)
     if os.path.getsize(part) != st.st_size:
         raise IOError("size mismatch after copy: %s" % src)
     os.utime(part, (st.st_atime, st.st_mtime))
@@ -892,17 +996,20 @@ class Cache:
         cfg = self.cfg
         cands, stats_ok = {}, True
         try:
-            cands.update(playlog_candidates(fetch_playlog(cfg.str("stats_url")), cfg.share_dir))
+            cands.update(fold_view_paths(playlog_candidates(fetch_playlog(cfg.str("stats_url")),
+                                                            cfg.share_dir), folder_name(cfg)))
         except Exception as e:  # noqa: BLE001 - any failure means no stats this round
             log("PlayLog stats unavailable: %s" % e)
             stats_ok = False
         if cfg.bool("use_recents"):
-            for unit, c in read_recents(MISTER_ROOT + "/config", cfg.share_dir, cfg.int("recents_days"),
-                                        cfg.int("recents_per_list"),
-                                        [e.lower() for e in cfg.list("recents_exclude_ext")], now).items():
+            recents = read_recents(MISTER_ROOT + "/config", cfg.share_dir, cfg.int("recents_days"),
+                                   cfg.int("recents_per_list"),
+                                   [e.lower() for e in cfg.list("recents_exclude_ext")], now)
+            for unit, c in fold_view_paths(recents, folder_name(cfg)).items():
                 if unit not in cands:
                     cands[unit] = c
         for unit in read_pins(cfg.cache_dir + "/pins.txt", cfg.share_dir):
+            unit = view_to_unit(unit, folder_name(cfg))
             c = cands.get(unit) or Candidate(unit, os.path.basename(unit), source="pin")
             c.pinned = True
             cands[unit] = c
@@ -1072,6 +1179,8 @@ class Cache:
             self.state.support[support] = entry
         self.state.save()
         self.apply_binds(files)  # use it right away, not at the end of a long sync
+        if unit:
+            self.update_views()
         return True
 
     def apply_binds(self, files=None):
@@ -1145,6 +1254,78 @@ class Cache:
         self.delete_files(files)
         self.state.save()
 
+    # -- cached folders -------------------------------------------------------
+
+    def update_views(self):
+        """Keep a <system>/<cached_folder> folder of links to the cached games,
+        a tmpfs tree bind-mounted on an empty folder (on the share when
+        online, in the cache when offline). Only call it when the share
+        answers, or offline: it touches share paths."""
+        cfg = self.cfg
+        mode = self.share_mount()
+        if mode not in ("cifs", "offline") or cfg.dry:
+            return
+        if mode == "cifs" and not self.ensure_src_view():
+            return
+        name = folder_name(cfg)
+        want = view_entries(self.state.units, name)
+        folders = self.state.folders
+        targets = mount_targets()
+        before = dict(folders)
+        warned = self.__dict__.setdefault("_view_warned", set())
+
+        for system, used in list(folders.items()):
+            if system in want and used == name:
+                continue
+            mp = os.path.join(cfg.share_dir, system, used)
+            while mp in targets:
+                if not umount(mp, cfg, lazy=True):
+                    break
+                targets = mount_targets()
+            shutil.rmtree(os.path.join(VIEWS_DIR, system), ignore_errors=True)
+            try:
+                os.rmdir(os.path.join(cfg.files_dir, system, used))
+                remove_empty_dirs(os.path.join(cfg.files_dir, system), cfg.files_dir)
+            except OSError:
+                pass
+            if mode == "cifs":  # the share's empty folder can only go while it's mounted
+                try:
+                    os.rmdir(os.path.join(SRC_VIEW, system, used))
+                except FileNotFoundError:
+                    pass
+                except OSError as e:
+                    log("left %s/%s on the share: %s" % (system, used, e))
+                del folders[system]
+                log("removed the %s folder from %s" % (used, system))
+
+        for system, rests in sorted(want.items()):
+            sync_links(os.path.join(VIEWS_DIR, system), rests, os.path.join(cfg.share_dir, system))
+            mp = os.path.join(cfg.share_dir, system, name)
+            if mp in targets:
+                continue
+            backing = os.path.join(SRC_VIEW if mode == "cifs" else cfg.files_dir, system, name)
+            try:
+                if os.path.lexists(backing):
+                    if not os.path.isdir(backing) or os.path.islink(backing) or os.listdir(backing):
+                        if backing not in warned:
+                            warned.add(backing)
+                            log("not using %s/%s: something else is already there" % (system, name))
+                        continue
+                else:
+                    os.makedirs(backing)
+            except OSError as e:
+                if backing not in warned:  # e.g. a read-only share: say so once
+                    warned.add(backing)
+                    log("can't make %s/%s: %s" % (system, name, e))
+                continue
+            folders[system] = name
+            if bind(os.path.join(VIEWS_DIR, system), mp, cfg):
+                log("%s/%s lists %d cached files" % (system, name, len(rests)))
+
+        if folders != before:
+            self.state.save()
+        self.status["folders"] = sorted(s for s in want if folders.get(s) == name)
+
     # -- main loop ----------------------------------------------------------
 
     def handle_request(self):
@@ -1162,7 +1343,7 @@ class Cache:
             self.set_forced_offline(False)
             self.go_online()
         elif req.startswith("evict "):
-            self.evict(req[6:])
+            self.evict(view_to_unit(req[6:], folder_name(self.cfg)))
             self.write_status()
 
     def set_forced_offline(self, on):
@@ -1175,7 +1356,7 @@ class Cache:
         except OSError:
             pass
 
-    def tick(self):
+    def tick(self, full=True):
         cfg = self.cfg
         self.handle_request()
         if not in_menu() and not cfg.bool("copy_during_play"):
@@ -1190,11 +1371,14 @@ class Cache:
                     self.go_offline()
                 return
             self.unreachable = 0
-            self.sync()
+            if full:
+                self.sync()
+                self.update_views()
         elif mode == "offline":
             self.status["mode"] = "offline (manual)" if self.forced_offline else "offline"
             if cfg.bool("auto_reconnect") and not self.forced_offline and in_menu() and self.reachable():
                 self.go_online()
+            self.update_views()
         else:
             self.status["mode"] = "no share"
             if cfg.bool("offline_mode") and (self.state.units or self.state.support) and not cifs_mount_running():
@@ -1206,13 +1390,18 @@ class Cache:
             self.stop_flag = True
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
-        last_core = None
+        last_core, full, last_full = None, True, 0.0
         while not self.stop_flag:
             self.cfg = Config(overrides=self.overrides)
+            full = full or time.time() - last_full >= self.cfg.int("sync_interval")
+            # tick() does nothing while a core runs, so a full check waits for the menu
+            ran = full and (in_menu() or self.cfg.bool("copy_during_play"))
             try:
-                self.tick()
+                self.tick(full)
             except Exception as e:  # noqa: BLE001 - keep the daemon alive
                 log("error: %r" % e)
+            if ran:
+                full, last_full = False, time.time()
             if once:
                 return
             wake = _mtime(WAKE_PATH)
@@ -1225,8 +1414,10 @@ class Cache:
                     last_core = core
                     if entered_menu:
                         time.sleep(5)
+                        full = True
                         break
                 if _mtime(WAKE_PATH) != wake or os.path.exists(REQUEST_PATH):
+                    full = True
                     break
 
 
@@ -1281,6 +1472,22 @@ def take_lock():
     return fh
 
 
+def lighten():
+    """Stay out of the way: lowest CPU priority, idle I/O priority, and off
+    CPU 1, where MiSTer Main pins itself."""
+    try:
+        os.nice(19 - os.nice(0))
+    except OSError:
+        pass
+    try:
+        if len(os.sched_getaffinity(0)) > 1:
+            os.sched_setaffinity(0, {0})
+    except (AttributeError, OSError, ValueError):
+        pass
+    if shutil.which("ionice"):
+        run(["ionice", "-c", "3", "-p", str(os.getpid())])
+
+
 def cmd_daemon(args):
     lock = take_lock()
     if lock is None:
@@ -1288,11 +1495,7 @@ def cmd_daemon(args):
         return 1
     with open(PID_PATH, "w") as fh:
         fh.write(str(os.getpid()))
-    try:
-        os.nice(10)
-    except OSError:
-        pass
-    run(["ionice", "-c", "2", "-n", "7", "-p", str(os.getpid())])
+    lighten()
     overrides = {"dry_run": "yes"} if "--dry-run" in args else None
     cfg = Config(overrides=overrides)
     cache = Cache(cfg, overrides)
@@ -1383,6 +1586,9 @@ def cmd_status(args):
     if st.get("pending"):
         print("waiting to copy: %d games%s" % (len(st["pending"]), "" if in_menu() or cfg.bool("copy_during_play")
                                               else " (paused while a core runs)"))
+    if st.get("folders"):
+        name = folder_name(cfg)
+        print("cached folders: %s" % ", ".join("%s/%s" % (s, name) for s in st["folders"]))
     if st.get("last_sync"):
         print("last check: %s" % time.strftime("%Y-%m-%d %H:%M", time.localtime(st["last_sync"])))
     if "--all" in args or "list" in args:
@@ -1472,7 +1678,7 @@ def cmd_pin(args, add=True):
     if not rel:
         print("not on the share: %s" % path)
         return 1
-    unit = unit_root(rel)
+    unit = view_to_unit(unit_root(rel), folder_name(cfg))
     pins_path = cfg.cache_dir + "/pins.txt"
     pins = read_pins(pins_path, cfg.share_dir)
     if add and unit not in pins:
@@ -1529,7 +1735,21 @@ def cmd_uninstall(args):
         print("removed the boot entry")
     except OSError:
         pass
-    Cache(cfg).drop_binds(lazy=True)
+    cache = Cache(cfg)
+    cache.drop_binds(lazy=True)
+    online = cache.share_mount() == "cifs"
+    for system, used in list(cache.state.folders.items()):
+        for d in ([os.path.join(cfg.share_dir, system, used)] if online else []) + \
+                [os.path.join(cfg.files_dir, system, used)]:
+            try:
+                os.rmdir(d)
+            except OSError:
+                pass
+        if online:
+            del cache.state.folders[system]
+    if online:
+        cache.state.save()
+    shutil.rmtree(VIEWS_DIR, ignore_errors=True)
     if top_mount(SRC_VIEW):
         umount(SRC_VIEW, None, lazy=True)
     print("binds removed. The cached games are still in %s (delete it to free the space)." % cfg.cache_dir)

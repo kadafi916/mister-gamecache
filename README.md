@@ -24,6 +24,13 @@ Each system that has a cached game also gets the small files at the top of its f
 
 By default, copies run only while the MiSTer menu is showing (`copy_during_play = no`), so they don't compete with a game for the network. A copy stops as soon as a core starts and resumes from where it stopped.
 
+## Light on the MiSTer
+
+- The service runs at the lowest CPU priority (nice 19) and idle I/O priority, pinned to CPU 0. MiSTer Main pins itself to CPU 1.
+- Copies reuse one 4 MB buffer and drop copied data from the page cache, so a long copy doesn't push MiSTer's own files out of its small RAM.
+- While a core runs (with `copy_during_play = no`), it only reads `/tmp/CORENAME` every 2 seconds.
+- The share check every `check_interval` (60 s) is one TCP connect. The full check for newly played games (PlayLog, recents, share listings) runs every `sync_interval` (15 min) and on each return to the menu.
+
 ## Install
 
 Copy `gamecache.py` to `/media/fat/Scripts/.config/gamecache/` and `gamecache.sh` to `/media/fat/Scripts/`. Then run:
@@ -67,7 +74,13 @@ At boot it waits for `cifs_mount.sh` (up to `offline_wait` seconds). If the shar
 
 While in the menu:
 - **Offline:** if the share server answers on port 445 again (`auto_reconnect`), the cache is unmounted and `cifs_mount.sh` remounts the share.
-- **Online:** if the server stops answering 3 checks in a row (`auto_offline`), it switches to the cache.
+- **Online:** if the server stops answering 3 checks in a row (`auto_offline`), it switches to the cache. With `check_interval = 60` that's about 3 minutes.
+
+## Cached folder (optional)
+
+`cached_folder = Cached` adds a `Cached` folder inside each system folder that lists only that system's cached games, as links (kept in `/tmp`, since exFAT can't hold symlinks). Games opened through it count as the same game for PlayLog, recents and pins.
+
+The folder needs an empty mount point, so online it creates `<system>/Cached` on the share itself, and removes it when the system has no cached games left. **This needs write access to the share.** A share mounted read-only or as a read-only guest can't use it (the log says "Permission denied" once per folder).
 
 ## Limits
 
