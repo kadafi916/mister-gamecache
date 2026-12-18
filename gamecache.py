@@ -33,7 +33,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -380,6 +380,39 @@ def find_slot(systems, folder, game):
     return None, None
 
 
+# Core builds whose file menu differs from the catalog's, by core file name.
+# Main loads the last file (by name) that matches "<rbf>_" or "<rbf>.", so
+# with GBA_accuracy_*.rbf installed (the accuracy branch, which adds borders)
+# every _Console/GBA launcher gets it, and it takes the ROM in slot 1
+# ("FS1,GBA") where the standard core uses slot 0 ("FS,GBA").
+VARIANT_SLOTS = {"gba_accuracy": {".gba": 1}}
+
+
+def resolve_rbf(rbf, root=MISTER_ROOT):
+    """The core file Main loads for an MGL's <rbf>, picked the way Main's
+    get_rbf (support/arcade/mra_loader.cpp) does. "" if none."""
+    folder, _, name = (root + "/" + rbf).rpartition("/")
+    n, best = len(name), ""
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:
+        return ""
+    for e in entries:
+        f = e.name
+        if (f.lower().endswith(".rbf") and f[:n].lower() == name.lower() and f[n:n + 1] in ("_", ".")
+                and f > best and not e.is_dir()):
+            best = f
+    return best
+
+
+def variant_slot(rbf_file, ext, slot):
+    low = rbf_file.lower()
+    for prefix, exts in VARIANT_SLOTS.items():
+        if low.startswith(prefix) and ext in exts:
+            return dict(slot, index=exts[ext])
+    return slot
+
+
 def _xml(s):
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
@@ -458,9 +491,9 @@ def launch_paths(unit, files_dir, limit=8):
 _BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 
-def menu_entries(units, systems, files_dir, share_dir):
+def menu_entries(units, systems, files_dir, share_dir, root=MISTER_ROOT):
     """menu path (_System/Name.mgl) -> MGL text for every cached game."""
-    out = {}
+    out, cores = {}, {}
     for unit in sorted(units):
         folder = system_of(unit)
         made = 0
@@ -468,6 +501,9 @@ def menu_entries(units, systems, files_dir, share_dir):
             system, slot = find_slot(systems, folder, game)
             if system is None:
                 continue
+            if system["rbf"] not in cores:
+                cores[system["rbf"]] = resolve_rbf(system["rbf"], root)
+            slot = variant_slot(cores[system["rbf"]], os.path.splitext(game)[1].lower(), slot)
             base = _BAD_NAME.sub("_", os.path.splitext(os.path.basename(game))[0]).strip() or "game"
             key = "_%s/%s.mgl" % (folder, base)
             n = 2

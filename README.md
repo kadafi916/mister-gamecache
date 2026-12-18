@@ -86,7 +86,7 @@ Requirements:
 - **mrext [Remote](https://github.com/wizzomafizzo/mrext/blob/main/docs/remote.md) and [PlayLog](https://github.com/wizzomafizzo/mrext/blob/main/docs/playlog.md)** ([mrext](https://github.com/wizzomafizzo/mrext)), both running. Without them only the recent-file lists are used, and nothing is ever removed.
 
 Bundled data:
-- **`systems.json`** is built from [Zaparoo Core](https://github.com/ZaparooProject/zaparoo-core)'s [`mister/catalog/catalog.json`](https://github.com/ZaparooProject/zaparoo-core/blob/main/mister/catalog/catalog.json) (GPL-3.0). Nothing from Zaparoo needs to be installed. Since Main 20261203, an MGL whose file slot (`index`) doesn't match the core's menu opens the core with no game, so slots that tested wrong on real hardware are overridden in `tools/make_systems.py` (so far GBA: slot 1).
+- **`systems.json`** is built from [Zaparoo Core](https://github.com/ZaparooProject/zaparoo-core)'s [`mister/catalog/catalog.json`](https://github.com/ZaparooProject/zaparoo-core/blob/main/mister/catalog/catalog.json) (GPL-3.0). Nothing from Zaparoo needs to be installed. Since Main 20261203, an MGL whose file slot (`index`) doesn't match the core's menu opens the core with no game. Main loads the last core file whose name starts with the MGL's core name, so if `GBA_accuracy_*.rbf` (the GBA core with borders) is installed, every GBA launcher gets it; gamecache then writes slot 1, which that core uses, instead of the standard core's slot 0.
 
 ## Commands
 

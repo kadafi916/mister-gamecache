@@ -245,7 +245,7 @@ class Menu(unittest.TestCase):
         self.assertEqual(gc.find_slot(systems, "PSX", "PSX/readme.txt"), (None, None))
         # Slots checked on hardware (Main 20261203 needs an exact match)
         for folder, game, index in (("NES", "NES/x.nes", 0), ("SNES", "SNES/x.sfc", 1),
-                                    ("GBA", "GBA/x.gba", 1), ("MegaDrive", "MegaDrive/x.md", 1)):
+                                    ("GBA", "GBA/x.gba", 0), ("MegaDrive", "MegaDrive/x.md", 1)):
             self.assertEqual(gc.find_slot(systems, folder, game)[1]["index"], index, folder)
 
     def test_mgl_text_and_target(self):
@@ -283,6 +283,24 @@ class Menu(unittest.TestCase):
                 fh.write(gc.mgl_text(s, slot, SHARE + "/PSX/g.chd"))
             out = gc.playlog_candidates([{"path": p, "plays": 2, "time": 60}], SHARE, d)
             self.assertEqual(list(out), ["PSX/g.chd"])
+
+    def test_resolve_rbf_and_variant_slot(self):
+        with tempfile.TemporaryDirectory() as d:
+            core = os.path.join(d, "_Console")
+            os.makedirs(core)
+            for f in ("GBA_20260530.rbf", "GBA2P_20250916.rbf", "NES_20260823.rbf"):
+                open(os.path.join(core, f), "w").close()
+            self.assertEqual(gc.resolve_rbf("_Console/GBA", d), "GBA_20260530.rbf")
+            self.assertEqual(gc.resolve_rbf("_Console/SNES", d), "")
+            entries = gc.menu_entries(["GBA/a.gba"], gc.load_systems(), d, SHARE, root=d)
+            self.assertIn('index="0"', entries["_GBA/a.mgl"])
+            # Main picks the last match by name: the accuracy build wins, slot 1
+            open(os.path.join(core, "GBA_accuracy_20250629.rbf"), "w").close()
+            self.assertEqual(gc.resolve_rbf("_Console/GBA", d), "GBA_accuracy_20250629.rbf")
+            entries = gc.menu_entries(["GBA/a.gba"], gc.load_systems(), d, SHARE, root=d)
+            self.assertIn('index="1"', entries["_GBA/a.mgl"])
+            entries = gc.menu_entries(["NES/a.nes"], gc.load_systems(), d, SHARE, root=d)
+            self.assertIn('index="0"', entries["_NES/a.mgl"])
 
     def test_mgl_paths(self):
         with tempfile.TemporaryDirectory() as d:
