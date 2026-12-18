@@ -243,6 +243,10 @@ class Menu(unittest.TestCase):
         s, slot = gc.find_slot(systems, "megadrive", "MegaDrive/x.zip/x.md")
         self.assertEqual(s["rbf"], "_Console/MegaDrive")
         self.assertEqual(gc.find_slot(systems, "PSX", "PSX/readme.txt"), (None, None))
+        # Slots checked on hardware (Main 20261203 needs an exact match)
+        for folder, game, index in (("NES", "NES/x.nes", 0), ("SNES", "SNES/x.sfc", 1),
+                                    ("GBA", "GBA/x.gba", 1), ("MegaDrive", "MegaDrive/x.md", 1)):
+            self.assertEqual(gc.find_slot(systems, folder, game)[1]["index"], index, folder)
 
     def test_mgl_text_and_target(self):
         s, slot = gc.find_slot(self.SYSTEMS, "GBC", "GBC/a & b.gbc")

@@ -12,6 +12,12 @@ mister/catalog/catalog.json (GPL-3.0), the table mrext uses to launch games.
 import json
 import sys
 
+# Slots checked on real hardware that differ from the catalog. Main 20261203
+# and later drop an MGL whose slot matches nothing in the core's menu.
+# GBA_20260530: index 0 opens the core with no game, index 1 loads it
+# (tested 2026-12-17).
+OVERRIDES = {"GBA": {".gba": 1}}
+
 
 def main(path):
     with open(path) as fh:
@@ -25,7 +31,9 @@ def main(path):
                 continue  # launches directly (mra, mgl): no MGL needed
             slots.append({"exts": [e.lower() for e in s.get("extensions", [])],
                           "type": m.get("method", "f"), "delay": m.get("delay", 0),
-                          "index": m.get("index", 0),
+                          "index": next((OVERRIDES.get(sid, {})[e.lower()]
+                                         for e in s.get("extensions", [])
+                                         if e.lower() in OVERRIDES.get(sid, {})), m.get("index", 0)),
                           "reset": [m.get("resetDelay", 0), m.get("resetHold", 0)]})
         if not c.get("rbf") or not slots or not c.get("folders"):
             continue
