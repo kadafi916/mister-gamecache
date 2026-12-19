@@ -33,7 +33,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.5.2"
+VERSION = "0.5.3"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -1005,6 +1005,10 @@ def in_menu():
     return core in ("MENU", "") and not disc_in_use()
 
 
+# RetroAchievements core names that differ from the standard core's CORENAME.
+RA_CORE_NAMES = {"turbografx16": "TGFX16"}
+
+
 def busy(cfg):
     """Why gamecache must leave the MiSTer alone right now, or "" if it may
     work. A drive in use and the quiet_cores always win, whatever
@@ -1018,7 +1022,10 @@ def busy(cfg):
         return "optical drive in use"
     if core in ("MENU", ""):
         return ""
-    if any(core.lower().startswith(q.lower()) for q in cfg.list("quiet_cores") if q):
+    base = core
+    if core.upper().startswith("RA_"):  # RetroAchievements cores (odelot's MiSTer_RA)
+        base = RA_CORE_NAMES.get(core[3:].lower(), core[3:])
+    if any(base.lower().startswith(q.lower()) for q in cfg.list("quiet_cores") if q):
         return "disc core running (%s)" % core
     if not cfg.bool("copy_during_play"):
         return "core running (%s)" % core
@@ -1732,6 +1739,12 @@ class Cache:
         cfg = self.cfg
         self.handle_request()
         why = busy(cfg)
+        if self.unreachable == 0 and not disc_in_use():
+            # Binding cached games is a few mount calls and no copying, so it
+            # happens right away, even while a quiet core runs: a game started
+            # soon after boot would otherwise leave every game loading from the
+            # share until the next sync in the menu.
+            self.apply_binds()
         if why:
             self.status["paused"] = why
             self.write_status()

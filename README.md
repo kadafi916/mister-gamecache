@@ -41,7 +41,7 @@ Once a game is cached it stays until space runs out (`max_size_gb`, `min_free_gb
 
 Each system that has a cached game also gets the small files at the top of its folder that cores need offline, such as `boot.rom` and `cd_bios.rom` (see `support_files`).
 
-By default, copies run only while the MiSTer menu is showing (`copy_during_play = no`), so they don't compete with a game for the network. A copy stops as soon as a core starts and resumes from where it stopped.
+By default, copies run only while the MiSTer menu is showing (`copy_during_play = no`), so they don't compete with a game for the network. A copy stops as soon as a core starts and resumes from where it stopped. Games that are already cached are bind-mounted right away, even while a core runs, so a game started just after boot doesn't leave the rest loading from the network.
 
 ## Light on the MiSTer
 
@@ -54,7 +54,7 @@ By default, copies run only while the MiSTer menu is showing (`copy_during_play 
 
 gamecache never touches physical disc play:
 - **Drive in use:** while any MiSTer program (Main, or the physical CD and DVD builds of it) has an optical drive (`/dev/sr*`, `/dev/sg*`) open, it does nothing at all: no copies, checks, mounts or mode switches.
-- **Disc cores:** the cores in `quiet_cores` (PSX, Saturn, MegaCD, TGFX16, NEOGEO, CDi, 3DO, PCFX, DVD by default, matched as name prefixes) are never disturbed, even with `copy_during_play = yes`.
+- **Disc cores:** the cores in `quiet_cores` (PSX, Saturn, MegaCD, TGFX16, NEOGEO, CDi, 3DO, PCFX, DVD by default, matched as name prefixes, RetroAchievements `RA_` cores included) never have copies running alongside them, even with `copy_during_play = yes`. Only games already on the SD card get bind-mounted while they run, which reads nothing from the network.
 - **Nothing cached from a disc:** only games on the share are cached or get launchers. Physical disc launches aren't share paths, so PlayLog and recents entries for them are ignored.
 
 ## Install

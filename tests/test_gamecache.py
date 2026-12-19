@@ -376,7 +376,42 @@ class Busy(unittest.TestCase):
         self.assertEqual(self.check("SNES", during_play="yes"), "")
         self.assertIn("disc core", self.check("PSX", during_play="yes"))
         self.assertIn("disc core", self.check("DVD_Player", during_play="yes"))
+        self.assertIn("disc core", self.check("RA_TurboGrafx16", during_play="yes"))
+        self.assertEqual(self.check("RA_NES", during_play="yes"), "")
         self.assertIn("drive", self.check("SNES", disc=True, during_play="yes"))
+
+
+class BindsDuringPlay(unittest.TestCase):
+    """A game started right after boot (a quiet core, so nothing else runs)
+    still gets the cached games bound; only the optical drive stops that."""
+
+    def run_tick(self, core, disc=False):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "CORENAME")
+            with open(p, "w") as fh:
+                fh.write(core)
+            cfg = gc.Config(path=os.path.join(d, "none.ini"), overrides={"cache_dir": d + "/cache"})
+            cache = gc.Cache(cfg)
+            calls = []
+            cache.apply_binds = lambda files=None: calls.append(files)
+            cache.write_status = lambda: None
+            cache.handle_request = lambda: None
+            old = gc.CORENAME_PATH, gc.disc_in_use
+            gc.CORENAME_PATH, gc.disc_in_use = p, (lambda: disc)
+            try:
+                cache.tick()
+            finally:
+                gc.CORENAME_PATH, gc.disc_in_use = old
+            return cache, calls
+
+    def test_quiet_core_binds_but_does_nothing_else(self):
+        cache, calls = self.run_tick("TGFX16")
+        self.assertEqual(calls, [None])
+        self.assertIn("disc core", cache.status["paused"])
+
+    def test_drive_in_use_leaves_everything_alone(self):
+        _, calls = self.run_tick("MENU", disc=True)
+        self.assertEqual(calls, [])
 
 
 class Sticky(unittest.TestCase):
