@@ -83,6 +83,43 @@ class Files(unittest.TestCase):
         files = gc.unit_files(gc.Resolver(self.root), "PSX/M/M.m3u")
         self.assertEqual(files, ["PSX/M/M.m3u", "PSX/M/D1.cue", "PSX/M/D1.bin", "PSX/M/D2.chd"])
 
+    def test_other_discs(self):
+        ff = "PSX/USA/Final Fantasy IX (USA) (Disc %d)%s.chd"
+        for n in range(1, 5):
+            self.put(ff % (n, ""))
+            self.put(ff % (n, " (Rev 1)"))
+        self.put("PSX/USA/Final Fantasy IX (USA) (Disc 1).cue")  # other format: not a disc of the chd
+        self.put("PSX/USA/Final Fantasy Origins (USA).chd")
+        res = gc.Resolver(self.root)
+        files = gc.unit_files(res, ff % (2, " (Rev 1)"), discs=True)
+        self.assertEqual(files, [ff % (2, " (Rev 1)")] + [ff % (n, " (Rev 1)") for n in (1, 3, 4)])
+        self.assertEqual(gc.unit_files(res, ff % (2, " (Rev 1)")), [ff % (2, " (Rev 1)")])  # option off
+        self.assertEqual(gc.unit_files(res, "PSX/USA/Final Fantasy Origins (USA).chd", discs=True),
+                         ["PSX/USA/Final Fantasy Origins (USA).chd"])
+
+    def test_other_discs_cue(self):
+        for n in (1, 2):
+            self.put("PSX/G/G (Disc %d).cue" % n, b'FILE "G (Disc %d) (Track 1).bin" BINARY\n' % n)
+            self.put("PSX/G/G (Disc %d) (Track 1).bin" % n)
+        files = gc.unit_files(gc.Resolver(self.root), "PSX/G/G (Disc 1).cue", discs=True)
+        self.assertEqual(files, ["PSX/G/G (Disc 1).cue", "PSX/G/G (Disc 2).cue", "PSX/G/G (Disc 2) (Track 1).bin",
+                                 "PSX/G/G (Disc 1) (Track 1).bin"])
+
+    def test_shared_discs_count_once(self):
+        st = gc.State(os.path.join(self.root, "state.json"))
+        st.units["PSX/A (Disc 1).chd"] = {"size": 30, "stats": {"PSX/A (Disc 1).chd": [10, 0], "PSX/A (Disc 2).chd": [20, 0]}}
+        st.units["PSX/A (Disc 2).chd"] = {"size": 30, "stats": {"PSX/A (Disc 2).chd": [20, 0], "PSX/A (Disc 1).chd": [10, 0]}}
+        self.assertEqual(st.size(), 30)
+
+    def test_disc_key(self):
+        self.assertEqual(gc.disc_key("A (USA) (Disc 2 of 3).chd"), gc.disc_key("A (USA) (Disc 1 of 3).chd"))
+        self.assertEqual(gc.disc_key("A [Disk B].zip"), "a.zip")
+        self.assertEqual(gc.disc_key("A (CD2).chd"), "a.chd")
+        self.assertEqual(gc.disc_key("Alien.1979.CDi-MrVCD_disc2.chd"), "alien.1979.cdi-mrvcd.chd")
+        self.assertIsNone(gc.disc_key("Disc Station (USA).chd"))
+        self.assertIsNone(gc.disc_key("Discworld.chd"))
+        self.assertIsNone(gc.disc_key("A (Disc 1) (Disc 2).chd"))
+
     def test_missing(self):
         with self.assertRaises(FileNotFoundError):
             gc.unit_files(gc.Resolver(self.root), "PSX/none.chd")

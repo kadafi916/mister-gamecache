@@ -33,7 +33,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.5.3"
+VERSION = "0.6.0"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -85,6 +85,8 @@ min_size_mb = 0       ; only games at least this big, e.g. 64 for CD images only
 include_systems =     ; share folders to cache, e.g. PSX,Saturn,MegaCD (empty = all)
 exclude_systems =     ; share folders never cached
 exclude_paths =       ; globs on the path under the share, e.g. */Translations/*
+other_discs = yes     ; a played "(Disc 1)" also caches its other discs from the same folder
+                      ; (same name, region and revision), so a disc swap works offline
 pin_folders = _@Favorites   ; main menu folders whose launchers (MGL) are pinned: every share
                             ; game they start is cached and kept, like pins.txt (empty = off)
 
@@ -605,13 +607,44 @@ def _clean_ref(ref):
     return ref
 
 
-def unit_files(res, rel, depth=0):
-    """All files a game needs: the file itself plus tracks from cue/gdi/ccd and
-    discs from m3u. Raises FileNotFoundError when the game is missing."""
+# "(Disc 2)", "(Disc 2 of 4)", "[Disk B]", "(CD2)", as in Redump and No-Intro names.
+# Also a bare "_disc2" / " Disc 2" / "-cd2" at the end of the name (before the extension).
+_DISC_TAG = re.compile(r"\s*[\(\[](?:disc|disk|cd)\s*(?:\d{1,2}|[a-h])(?:\s+of\s+\d{1,2})?[\)\]]"
+                       r"|[\s_.-](?:disc|disk|cd)[\s_]?\d{1,2}(?=\.[^.]+$)", re.I)
+
+
+def disc_key(name):
+    """The file name without its disc tag (lower case), or None if it has none."""
+    if len(_DISC_TAG.findall(name)) != 1:
+        return None
+    return _DISC_TAG.sub("", name).lower()
+
+
+def other_discs(res, real):
+    """The other discs of a multi-disc game in the same folder, in name order."""
+    folder, name = os.path.split(real)
+    key = disc_key(name)
+    if not key:
+        return []
+    names = res.listing(folder) or []
+    return [os.path.join(folder, n) if folder else n for n in sorted(names)
+            if n != name and disc_key(n) == key]
+
+
+def unit_files(res, rel, depth=0, discs=False):
+    """All files a game needs: the file itself plus tracks from cue/gdi/ccd,
+    discs from m3u and, with discs=True, the game's other "(Disc N)" files.
+    Raises FileNotFoundError when the game is missing."""
     real = res.real(rel)
     if real is None or not res.isfile(real):
         raise FileNotFoundError(rel)
     files = [real]
+    if discs and depth == 0:
+        for sib in other_discs(res, real):
+            try:
+                files.extend(unit_files(res, sib, depth + 1))
+            except FileNotFoundError:
+                pass
     ext = os.path.splitext(real)[1].lower()
     base = os.path.dirname(real)
     refs = []
@@ -951,8 +984,17 @@ class State:
         os.replace(tmp, self.path)
 
     def size(self):
-        return (sum(u.get("size", 0) for u in self.units.values())
-                + sum(s.get("size", 0) for s in self.support.values()))
+        """Bytes on the SD card. A file in several entries (the discs of one
+        game cached from different discs) counts once."""
+        sizes, other = {}, 0
+        for e in list(self.units.values()) + list(self.support.values()):
+            stats = e.get("stats")
+            if not stats:
+                other += e.get("size", 0)
+                continue
+            for rel, st in stats.items():
+                sizes[rel] = st[0]
+        return other + sum(sizes.values())
 
     def all_files(self):
         files = set()
@@ -1349,7 +1391,7 @@ class Cache:
         def unit_files_of(unit):
             if unit not in files_memo:
                 try:
-                    files = unit_files(res, unit)
+                    files = unit_files(res, unit, discs=cfg.bool("other_discs"))
                     files_memo[unit] = (files, sum(os.path.getsize(res.abspath(f)) for f in files))
                 except (OSError, FileNotFoundError):
                     files_memo[unit] = None
@@ -1395,7 +1437,16 @@ class Cache:
                     self.evict(unit)
 
         self.apply_binds()  # games already cached are used while the rest copy
-        pending = [u for u in want if u not in self.state.units]
+
+        def incomplete(unit):
+            """A cached disc whose other discs aren't cached with it yet (cached
+            before other_discs was on, or a disc added to the share since)."""
+            if not cfg.bool("other_discs") or not disc_key(os.path.basename(unit)):
+                return False
+            r = unit_files_of(unit)
+            return bool(r) and not set(r[0]) <= set(self.state.units[unit].get("files", []))
+
+        pending = [u for u in want if u not in self.state.units or incomplete(u)]
         self.status["pending"] = pending
         self.write_status()
         for unit in pending:
@@ -1545,8 +1596,12 @@ class Cache:
             return
         log("removing %s%s" % (unit, " (discarding changes made on the SD card)" if changed else ""))
         files = entry.get("files", [])
+        shared = set()
+        for u, e in self.state.units.items():
+            if u != unit:
+                shared.update(e.get("files", []))
         if self.share_mount() == "cifs":
-            self.unbind_files(files)
+            self.unbind_files([f for f in files if f not in shared])  # other discs may still use them
         if self.cfg.dry:
             return
         del self.state.units[unit]
@@ -2034,7 +2089,7 @@ def cmd_plan(args):
             return cache.state.units[unit].get("size", 0)
         if unit not in memo:
             try:
-                memo[unit] = sum(os.path.getsize(res.abspath(f)) for f in unit_files(res, unit))
+                memo[unit] = sum(os.path.getsize(res.abspath(f)) for f in unit_files(res, unit, discs=cfg.bool("other_discs")))
             except (OSError, FileNotFoundError):
                 memo[unit] = None
         return memo[unit]

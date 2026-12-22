@@ -35,6 +35,7 @@ Games are ranked (`rank = recent | plays | time | score`) and cached until `max_
 Each game is cached as a whole:
 - every track of a `.cue`, `.gdi` or `.ccd`
 - every disc in a `.m3u`
+- every disc of a multi-disc game: play `Final Fantasy IX (USA) (Disc 1).chd` and discs 2 to 4 are cached with it, so a disc swap works away from the share (`other_discs = yes`, suggested by [u/RetroDojo](https://www.reddit.com/user/RetroDojo/)). Discs are matched by name in the same folder, with the region and revision equal, so `(Rev 1)` discs stay apart from the original release. `(Disc 2)`, `(Disc 2 of 4)`, `[Disk B]`, `(CD2)` and a bare `_disc2` at the end of the name are recognised; discs kept in their own subfolders are not
 - the whole `.zip` for paths inside a zip
 
 Once a game is cached it stays until space runs out (`max_size_gb`, `min_free_gb`). Then the lowest-ranked games go first to make room. It isn't removed just because it slipped out of a recents list or PlayLog's thresholds. To also drop games not played for a while, set `keep_days`.
@@ -172,3 +173,5 @@ The one exception is `systems.json`. It's generated from [Zaparoo Core](https://
 ## Credits
 
 Written by kadafi916 with [Claude](https://claude.com/claude-code) (Anthropic). Built on [mrext](https://github.com/wizzomafizzo/mrext), [Zaparoo Core](https://github.com/ZaparooProject/zaparoo-core) and the [MiSTer](https://github.com/MiSTer-devel) project.
+
+Caching a game's other discs (`other_discs`) was suggested by [u/RetroDojo](https://www.reddit.com/user/RetroDojo/) on r/MiSTerFPGA.
