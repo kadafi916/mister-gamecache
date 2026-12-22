@@ -33,7 +33,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -1127,7 +1127,7 @@ def copy_file(src, dst, cfg, should_stop, part=None):
     with open(meta, "w") as fh:
         json.dump(want, fh)
     limit = cfg.int("bwlimit_kb") * 1024
-    started, done = time.time(), 0
+    started, done = time.monotonic(), 0
     buf = bytearray(CHUNK)  # one buffer for the whole copy
     view = memoryview(buf)
     with open(src, "rb", buffering=0) as fi, open(part, "r+b" if pos else "wb", buffering=0) as fo:
@@ -1146,7 +1146,7 @@ def copy_file(src, dst, cfg, should_stop, part=None):
             done += n
             drop_cache(fi, fo)
             if limit:
-                ahead = done / float(limit) - (time.time() - started)
+                ahead = done / float(limit) - (time.monotonic() - started)
                 if ahead > 0:
                     time.sleep(ahead)
         os.fsync(fo.fileno())
@@ -1289,8 +1289,8 @@ class Cache:
             self.go_offline()
 
     def detect_mode(self, boot_wait=0):
-        deadline = time.time() + boot_wait
-        while time.time() < deadline and self.share_mount() != "cifs" and cifs_mount_running():
+        deadline = time.monotonic() + boot_wait
+        while time.monotonic() < deadline and self.share_mount() != "cifs" and cifs_mount_running():
             time.sleep(2)
         sm = self.share_mount()
         if self.forced_offline and sm != "offline":
@@ -1877,8 +1877,8 @@ class Cache:
                     return
                 seen = now_code
             wake = _mtime(WAKE_PATH)
-            deadline = time.time() + max(10, self.cfg.int("check_interval"))
-            while not self.stop_flag and time.time() < deadline:
+            deadline = time.monotonic() + max(10, self.cfg.int("check_interval"))
+            while not self.stop_flag and time.monotonic() < deadline:
                 time.sleep(2)
                 core = _corename()
                 if core != last_core:
