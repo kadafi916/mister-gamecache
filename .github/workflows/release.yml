@@ -1,0 +1,36 @@
+# On a version tag (v0.6.0): publish db.json to the db branch for Downloader /
+# update_all, and a GitHub release with the SD card zip.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        run: python3 -m unittest discover -s tests
+      - name: Tag matches VERSION
+        run: |
+          V=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' gamecache.py)
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME but VERSION $V"; exit 1; }
+          echo "V=$V" >> "$GITHUB_ENV"
+      - name: Build
+        run: python3 tools/build_release.py --sha "$GITHUB_SHA" --out dist
+      - name: Publish db branch
+        run: |
+          D=$(mktemp -d)
+          cp dist/db.json "$D/"
+          cd "$D"
+          git init -q -b db
+          git add db.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "db for $GITHUB_REF_NAME"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:db
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "dist/mister-gamecache-$V.zip" --title "gamecache $V" --generate-notes

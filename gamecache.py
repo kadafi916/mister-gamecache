@@ -33,7 +33,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -1182,6 +1182,7 @@ class Cache:
         self.status = {"mode": "starting", "copying": None, "pending": [], "skipped": [],
                        "last_sync": None, "message": ""}
         self.stop_flag = False
+        self.restart = False
         self.unreachable = 0
         # Set by an "offline" request, cleared by "online"; survives service restarts.
         self.forced_offline = os.path.exists(FORCED_OFFLINE_PATH)
@@ -1851,6 +1852,7 @@ class Cache:
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
         last_core, full, last_full = None, True, 0.0
+        code, seen = code_stamp(), None
         while not self.stop_flag:
             self.cfg = Config(overrides=self.overrides)
             full = full or time.time() - last_full >= self.cfg.int("sync_interval")
@@ -1864,6 +1866,16 @@ class Cache:
                 full, last_full = False, time.time()
             if once:
                 return
+            now_code = code_stamp()
+            if now_code != code:
+                # An update (Downloader, update_all, the install command) replaced
+                # this file. Restart on it once it has stayed the same for a whole
+                # check and the menu is showing, so no copy or game is cut short.
+                if now_code == seen and in_menu() and code_ok():
+                    log("new version installed: restarting")
+                    self.restart = True
+                    return
+                seen = now_code
             wake = _mtime(WAKE_PATH)
             deadline = time.time() + max(10, self.cfg.int("check_interval"))
             while not self.stop_flag and time.time() < deadline:
@@ -1879,6 +1891,26 @@ class Cache:
                 if _mtime(WAKE_PATH) != wake or os.path.exists(REQUEST_PATH):
                     full = True
                     break
+
+
+def code_stamp():
+    try:
+        st = os.stat(os.path.abspath(__file__))
+        return (st.st_size, st.st_mtime)
+    except OSError:
+        return None
+
+
+def code_ok():
+    """The file on disk is complete Python (not a half-written download)."""
+    path = os.path.abspath(__file__)
+    try:
+        with open(path, "rb") as fh:
+            compile(fh.read(), path, "exec")
+        return True
+    except (OSError, SyntaxError, ValueError) as e:
+        log("not restarting on %s: %s" % (path, e))
+        return False
 
 
 def _mtime(path):
@@ -1965,6 +1997,9 @@ def cmd_daemon(args):
     cache.detect_mode(0 if once else cfg.int("offline_wait"))
     cache.write_status()
     cache.loop(once=once)
+    if cache.restart:
+        lock.close()
+        os.execv(sys.executable, [sys.executable, os.path.abspath(__file__), "daemon"])
     log("gamecache stopped")
     try:
         os.remove(PID_PATH)
@@ -2244,7 +2279,22 @@ USAGE = """gamecache %s: SD card copies of the games you play from the network s
 Settings: %s   Log: %s""" % (VERSION, INI_PATH, LOG_PATH)
 
 
+def installed():
+    try:
+        with open(USER_STARTUP) as fh:
+            return any(l.strip() == STARTUP_MARK for l in fh)
+    except OSError:
+        return False
+
+
 def main(argv):
+    if not argv and not installed():
+        # First run, e.g. from the Scripts menu after Downloader or update_all
+        # put the files on the SD card: set it up.
+        print("gamecache %s: first run, installing\n" % VERSION)
+        code = cmd_install([])
+        print("\nInstalled. Settings: %s\nIt starts at every boot. Run gamecache again for its status." % INI_PATH)
+        return code
     if not argv:
         cmd_status(["--all"])
         if daemon_pid():

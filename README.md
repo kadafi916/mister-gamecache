@@ -60,7 +60,18 @@ gamecache never touches physical disc play:
 
 ## Install
 
-On the MiSTer (over SSH, or F9 at the menu for a terminal), run:
+**With update_all or Downloader (recommended).** Add this to the end of `/media/fat/downloader.ini`:
+
+```ini
+[kadafi916/mister-gamecache]
+db_url = https://raw.githubusercontent.com/kadafi916/mister-gamecache/db/db.json
+```
+
+Run update_all (or `downloader`), then run **gamecache** once from the Scripts menu: the first run installs it (settings file, boot entry, service). Later releases arrive with your normal updates, and the service restarts on the new version by itself the next time you're in the menu.
+
+**From a release zip.** Download `mister-gamecache-<version>.zip` from [Releases](https://github.com/kadafi916/mister-gamecache/releases), unzip it onto the root of the SD card (it holds `Scripts/gamecache.sh` and `Scripts/.config/gamecache/`), then run **gamecache** once from the Scripts menu. To update, unzip a newer one over it.
+
+**Over SSH.** On the MiSTer (over SSH, or F9 at the menu for a terminal), run:
 
 ```
 U=https://raw.githubusercontent.com/kadafi916/mister-gamecache/main
@@ -73,9 +84,7 @@ chmod +x /media/fat/Scripts/gamecache.sh && \
 /media/fat/Scripts/gamecache.sh install
 ```
 
-The certificates bundled with MiSTer Linux are too old for GitHub, so this uses the newer set that Downloader / update_all keeps (as MiSTer's own update scripts do). If curl reports a certificate error, run update_all once and try again.
-
-Run the same command again to update: your `gamecache.ini` is kept and the service restarts on the new version.
+The certificates bundled with MiSTer Linux are too old for GitHub, so this uses the newer set that Downloader / update_all keeps (as MiSTer's own update scripts do). If curl reports a certificate error, run update_all once and try again. This follows `main`, not releases; run the same command again to update: your `gamecache.ini` is kept and the service restarts on the new version.
 
 By hand: copy `gamecache.py` and `systems.json` to `/media/fat/Scripts/.config/gamecache/` and `gamecache.sh` to `/media/fat/Scripts/`, then run `/media/fat/Scripts/gamecache.sh install`.
 
@@ -163,6 +172,10 @@ Tested on one MiSTer (DE10-Nano, Wi-Fi, a Synology SMB share) with PlayLog runni
 ```
 python3 -m unittest discover -s tests
 ```
+
+## Releasing
+
+Set `VERSION` in `gamecache.py`, commit, then tag and push the tag (`git tag v0.6.1 && git push github v0.6.1`). The [release workflow](.github/workflows/release.yml) runs the tests, publishes `db.json` to the `db` branch (pointing at the tagged commit's files) and makes a GitHub release with the zip. `tools/build_release.py --sha <commit>` builds both locally into `dist/`.
 
 ## License
 

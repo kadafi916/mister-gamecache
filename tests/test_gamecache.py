@@ -488,3 +488,37 @@ class Modified(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Release(unittest.TestCase):
+    def test_db(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools"))
+        import build_release as br
+        db = br.build_db("0" * 40, timestamp=1)
+        self.assertEqual((db["v"], db["db_id"], db["timestamp"]), (1, "kadafi916/mister-gamecache", 1))
+        self.assertIn("Scripts/.config/gamecache/gamecache.py", db["files"])
+        for dest, f in db["files"].items():
+            parent = dest.rpartition("/")[0]
+            self.assertIn(parent, db["folders"])
+            with open(os.path.join(br.ROOT, br.FILES[dest]), "rb") as fh:
+                data = fh.read()
+            self.assertEqual(f["size"], len(data))
+            self.assertTrue(f["url"].endswith("/" + "0" * 40 + "/" + br.FILES[dest]))
+        self.assertEqual(br.version(), gc.VERSION)
+
+    def test_installed(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "user-startup.sh")
+            old = gc.USER_STARTUP
+            gc.USER_STARTUP = path
+            try:
+                self.assertFalse(gc.installed())
+                with open(path, "w") as fh:
+                    fh.write("#!/bin/sh\n# gamecache\nx\n")
+                self.assertTrue(gc.installed())
+            finally:
+                gc.USER_STARTUP = old
+
+    def test_code_ok(self):
+        self.assertTrue(gc.code_ok())
+        self.assertIsNotNone(gc.code_stamp())
