@@ -451,6 +451,43 @@ class BindsDuringPlay(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+class Partials(unittest.TestCase):
+    """Half-copied files of games no longer wanted are deleted; those of wanted
+    games (and their other discs and support files) are kept to resume."""
+
+    def test_prune(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = gc.Config(path=os.path.join(d, "none.ini"), overrides={"cache_dir": d + "/cache"})
+            cache = gc.Cache(cfg)
+            names = ["N64/old.zip", "Saturn/want.chd", "PSX/A (Disc 2).chd", "N64/boot.rom"]
+            for rel in names:
+                p = os.path.join(cfg.partial_dir, rel + ".part")
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                open(p, "w").close()
+                open(p + ".src", "w").close()
+            cache.state.units["PSX/A (Disc 1).chd"] = {"files": ["PSX/A (Disc 1).chd"]}
+            files = {"Saturn/want.chd": ["Saturn/want.chd"],
+                     "PSX/A (Disc 1).chd": ["PSX/A (Disc 1).chd", "PSX/A (Disc 2).chd"]}
+            want = list(files)
+            cache.prune_partials(want, lambda u: (files[u], 1),
+                                 lambda s: (["N64/boot.rom"] if s == "N64" else [], 0))
+            left = sorted(os.path.relpath(os.path.join(r, n), cfg.partial_dir)
+                          for r, _, ns in os.walk(cfg.partial_dir) for n in ns)
+            self.assertEqual(left, ["PSX/A (Disc 2).chd.part", "PSX/A (Disc 2).chd.part.src",
+                                    "Saturn/want.chd.part", "Saturn/want.chd.part.src"])
+            self.assertFalse(os.path.exists(os.path.join(cfg.partial_dir, "N64")))
+
+    def test_unreadable_share_keeps_everything(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = gc.Config(path=os.path.join(d, "none.ini"), overrides={"cache_dir": d + "/cache"})
+            cache = gc.Cache(cfg)
+            p = os.path.join(cfg.partial_dir, "N64/old.zip.part")
+            os.makedirs(os.path.dirname(p))
+            open(p, "w").close()
+            cache.prune_partials(["Saturn/x.chd"], lambda u: None, lambda s: ([], 0))
+            self.assertTrue(os.path.exists(p))
+
+
 class Sticky(unittest.TestCase):
     def test_cached_games_kept(self):
         now = time.time()

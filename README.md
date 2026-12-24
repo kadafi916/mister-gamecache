@@ -119,7 +119,7 @@ PATH is under the share (`PSX/USA/Game.chd`) or absolute (`/media/fat/cifs/games
 Files:
 - log: `/tmp/gamecache.log`
 - status: `/tmp/gamecache/status.json`
-- cache: `/media/fat/gamecache/files/` (it mirrors the share; partial copies are in `partial/`)
+- cache: `/media/fat/gamecache/files/` (it mirrors the share; partial copies are in `partial/`, and those of games no longer wanted are deleted)
 - state: `/media/fat/gamecache/state.json`
 
 ## Online and offline

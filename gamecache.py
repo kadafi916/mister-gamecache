@@ -33,7 +33,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 
-VERSION = "0.6.2"
+VERSION = "0.6.3"
 
 MISTER_ROOT = "/media/fat"
 SCRIPTS_DIR = MISTER_ROOT + "/Scripts"
@@ -1430,6 +1430,9 @@ class Cache:
             for system in [s for s in self.state.support if s not in keep_systems]:
                 self.evict_support(system)
 
+        if stats_ok:
+            self.prune_partials(want, unit_files_of, support_of)
+
         # Recopy games that changed on the share.
         if cfg.bool("refresh_changed"):
             for unit in [u for u in self.state.units if u in want_set]:
@@ -1478,6 +1481,41 @@ class Cache:
         self.status["pending"] = [u for u in want if u not in self.state.units]
         self.status["copying"] = None
         self.write_status()
+
+    def prune_partials(self, want, unit_files_of, support_of):
+        """Delete half-copied files no wanted game needs any more (a copy cut
+        off by a reboot, then the game dropped out of the ranking)."""
+        root = self.cfg.partial_dir
+        parts = []
+        for d, _, names in os.walk(root):
+            parts += [os.path.join(d, n) for n in names if n.endswith(".part")]
+        if not parts:
+            return
+        keep = set(self.state.all_files())
+        for unit in want:
+            if unit in self.state.units and not disc_key(os.path.basename(unit)):
+                continue  # cached whole (a disc may still be missing its other discs)
+            r = unit_files_of(unit)
+            if r is None:
+                return  # share unreadable for a wanted game: keep everything
+            keep.update(r[0])
+            system = system_of(unit)
+            if system not in self.state.support:
+                keep.update(support_of(system)[0])
+        for part in parts:
+            rel = os.path.relpath(part, root)[:-len(".part")]
+            if rel in keep:
+                continue
+            if self.cfg.dry:
+                log("dry run: delete partial copy %s" % rel)
+                continue
+            log("deleting partial copy no longer wanted: %s" % rel)
+            for p in (part, part + ".src"):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+            remove_empty_dirs(os.path.dirname(part), root)
 
     def changed(self, res, entry):
         for rel, rec in entry.get("stats", {}).items():
