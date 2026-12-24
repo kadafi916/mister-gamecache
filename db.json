@@ -1,0 +1,38 @@
+{
+ "db_id": "kadafi916/mister-gamecache",
+ "db_url": "https://raw.githubusercontent.com/kadafi916/mister-gamecache/db/db.json",
+ "files": {
+  "Scripts/.config/gamecache/LICENSE": {
+   "hash": "d9c3494312ea5b63fbe7bf8c7754341f",
+   "size": 1089,
+   "url": "https://raw.githubusercontent.com/kadafi916/mister-gamecache/33bf73dc337c04354c10a1dacffaf458be537461/LICENSE"
+  },
+  "Scripts/.config/gamecache/NOTICE": {
+   "hash": "f40b5f855d3628325537d49568368640",
+   "size": 346,
+   "url": "https://raw.githubusercontent.com/kadafi916/mister-gamecache/33bf73dc337c04354c10a1dacffaf458be537461/NOTICE"
+  },
+  "Scripts/.config/gamecache/gamecache.py": {
+   "hash": "c8dbea3664b6794d099edac126fe8384",
+   "size": 88550,
+   "url": "https://raw.githubusercontent.com/kadafi916/mister-gamecache/33bf73dc337c04354c10a1dacffaf458be537461/gamecache.py"
+  },
+  "Scripts/.config/gamecache/systems.json": {
+   "hash": "6547b468efb9ecec04a844202f438cb6",
+   "size": 39492,
+   "url": "https://raw.githubusercontent.com/kadafi916/mister-gamecache/33bf73dc337c04354c10a1dacffaf458be537461/systems.json"
+  },
+  "Scripts/gamecache.sh": {
+   "hash": "1e2c24e449c442a5339fcc90220d1b55",
+   "size": 324,
+   "url": "https://raw.githubusercontent.com/kadafi916/mister-gamecache/33bf73dc337c04354c10a1dacffaf458be537461/gamecache.sh"
+  }
+ },
+ "folders": {
+  "Scripts": {},
+  "Scripts/.config": {},
+  "Scripts/.config/gamecache": {}
+ },
+ "timestamp": 1798086363,
+ "v": 1
+}
